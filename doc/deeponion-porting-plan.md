@@ -332,7 +332,7 @@ tests.
 - All 377 unit tests pass. The functional suite passes: 283 tests pass and 19 are skipped. The skipped ones need optional
   extras: the Python `zmq` and `pycapnp` modules, USDT tracing, or downloaded previous releases.
 
-### Phase 1: identity and chain parameters
+### Phase 1: identity and chain parameters (done)
 - Rename binaries (`DeepOniond`, `DeepOnion-cli`, `DeepOnion-tx`, `DeepOnion-qt`, `DeepOnion-wallet`),
   the data dir (`DOnion`), the config file (`DOnion.conf`), the client name and the ticker (ONION2).
 - Chain params for mainnet, testnet3, testnet4, signet and regtest from the network identity table
@@ -341,6 +341,38 @@ tests.
   challenge and seeds. Seeds are empty until the networks are live.
 - Remove all fork points (section 3), so every rule applies from the first block. Add the PoS
   `Consensus::Params` fields.
+
+- Done notes:
+  - Binaries are renamed through `OUTPUT_NAME` only (`cmake/DeepOnionNames.cmake`); CMake target
+    names, `test_bitcoin` and `bench_bitcoin` keep their upstream names.
+  - Genesis blocks: timestamp message "DeepOnion 2 - a new proof-of-stake chain on Bitcoin Core 32 -
+    04/Dec/2026", one 0-value `OP_RETURN` output, mined with `contrib/deeponion/mine_genesis.py`.
+  - Provisional `powLimit` for mainnet/testnet3/testnet4: `000001ff...` (nBits `0x1e01ffff`). It must
+    stay below 2^256 / (4 x `nPowTargetTimespan`) or `CalculateNextWorkRequired` overflows (a
+    `pow_tests` sanity check caught `00000fff...`). Revisit with the PoW launch design in Phase 3.
+  - No default signet: signet params without `-signetchallenge` use an inert `OP_TRUE` placeholder,
+    and node startup refuses `-signet` without `-signetchallenge`.
+  - `Consensus::Params::pos` (`src/pos/params.h`) holds the PoS parameters; nothing reads them yet.
+    `MAX_MONEY` stays at 21M until the reward schedule lands in Phase 3.
+  - Regtest PoS values: PoW phase ends at height 100. Upstream functional tests mine 200+ PoW blocks
+    (the test framework's cache alone is 199), so Phase 3 must either keep PoW valid on regtest past
+    that height or adapt the framework.
+  - Test vectors with Bitcoin addresses/keys were re-encoded with
+    `contrib/deeponion/convert_test_vectors.py`; BIP324 packet vectors were regenerated for the
+    DeepOnion magic; hardcoded genesis-derived hashes and nonces were regenerated.
+  - Activation tests now test enforcement from block 1 (`feature_cltv`, `feature_dersig`,
+    `feature_csv_activation`, `feature_bip68_sequence`, `feature_nulldummy`, `feature_segwit`,
+    `p2p_segwit`); `feature_presegwit_node_upgrade` was removed. BIP30 is gone, so `feature_block`
+    checks that a duplicate coinbase fails BIP34 (`bad-cb-height`).
+  - BIP94 is enforced on every network, so `-test=bip94` is gone. `-testactivationheight` is gone too.
+  - Signet tests pass an explicit `-signetchallenge`. `feature_signet` no longer replays Bitcoin's
+    pregenerated signet blocks; it checks that a block solved for one challenge fails another.
+  - `mining_mainnet` is skipped until `data/mainnet_alt.json` is regenerated for the DeepOnion
+    mainnet genesis and PoW limit (Phase 3). `data/rpc_getblockstats.json` was regenerated with the
+    test's `--gen-test-data`, and the `getchainparams-*.json` fixtures with `DeepOnion-util`.
+  - Invalid bech32 vectors (`rpc_validateaddress`, `rpc_invalid_address_message`) were moved to the
+    DeepOnion HRPs while keeping their error positions: repair the error, re-encode, re-apply it.
+  - New tests: `src/test/deeponion_chainparams_tests.cpp`, `test/functional/deeponion_identity.py`.
 
 ### Phase 2: block format and PoS index data
 - Write the DeepOnion 2 consensus spec first: decisions 1 to 8 plus section 4. Phases 2 to 4 implement it.
@@ -384,8 +416,7 @@ It fails if a node dies, the nodes disagree on the tip, or any `debug.log` conta
 - `status`, `check`, `logs <n>`, `cli <n> <rpc>` and `stop` work on the running network.
 - Settings are environment variables: `BIN_DIR`, `DAEMON`/`CLI` (binary names), `CHAIN`, `NODES`,
   `BASE_PORT`, `MINE_INTERVAL`, `EXTRA_ARGS`.
-- It uses `regtest` today. After Phase 1, run it with the renamed binaries and the DeepOnion test
-  network: `DAEMON=DeepOniond CLI=DeepOnion-cli CHAIN=...`.
+- It defaults to `regtest` with the renamed binaries (`DeepOniond`, `DeepOnion-cli`).
 - Run it as a quick smoke test at the end of every phase. From Phase 4 it should also verify that a
   node stakes a block.
 

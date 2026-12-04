@@ -14,7 +14,7 @@ order to maximally raise the difficulty. Verify this using the getmininginfo RPC
 
 """
 
-from test_framework.test_framework import BitcoinTestFramework
+from test_framework.test_framework import BitcoinTestFramework, SkipTest
 from test_framework.util import (
     assert_equal,
 )
@@ -45,6 +45,12 @@ class MiningMainnetTest(BitcoinTestFramework):
         self.num_nodes = 1
         self.setup_clean_chain = True
         self.chain = "" # main
+
+    def skip_test_if_missing_module(self):
+        # DeepOnion: data/mainnet_alt.json holds 2016 blocks mined for Bitcoin's
+        # mainnet genesis and PoW limit. Regenerate it (see data/README.md) once
+        # the PoW launch parameters are final (porting plan, Phase 3).
+        raise SkipTest("mainnet_alt.json must be regenerated for the DeepOnion mainnet (Phase 3)")
 
     def add_options(self, parser):
         parser.add_argument(

@@ -428,7 +428,7 @@ TestChain100Setup::TestChain100Setup(
         LOCK(::cs_main);
         assert(
             m_node.chainman->ActiveChain().Tip()->GetBlockHash().ToString() ==
-            "0ee6e270d6594249e548110619f7bd690695beb219b915da4a2e84e2b61ed60f");
+            "7e34649d11687393583efebe79dd854d60e9b4e1174ad3d5a7d39392e9b2976b"); // DeepOnion
     }
 }
 

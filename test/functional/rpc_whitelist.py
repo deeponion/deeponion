@@ -60,7 +60,7 @@ class RPCWhitelistTest(BitcoinTestFramework):
         ]
         # These commands shouldn't be allowed for any user to test failures
         self.never_allowed = ["getnetworkinfo"]
-        with open(self.nodes[0].datadir_path / "bitcoin.conf", "a") as f:
+        with open(self.nodes[0].datadir_path / "DOnion.conf", "a") as f:
             f.write("\nrpcwhitelistdefault=0\n")
             for user in self.users:
                 f.write("rpcauth=" + user[0] + ":" + user[1] + "\n")
@@ -95,7 +95,7 @@ class RPCWhitelistTest(BitcoinTestFramework):
 
         # Replace file configurations
         self.nodes[0].replace_in_config([("rpcwhitelistdefault=0", "rpcwhitelistdefault=1")])
-        with open(self.nodes[0].datadir_path / "bitcoin.conf", 'a') as f:
+        with open(self.nodes[0].datadir_path / "DOnion.conf", 'a') as f:
             f.write("rpcwhitelist=__cookie__:getblockcount,getblockchaininfo,getmempoolinfo,stop\n")
         self.restart_node(0)
 

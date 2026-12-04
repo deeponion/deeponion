@@ -1,23 +1,21 @@
 {
   "chain": "testnet4",
   "test_chain": true,
-  "genesis": "00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043",
+  "genesis": "000001d16323550ab5e2e4723e43092b2f5f9f96c7a1b42ae62ebb4157db6d56",
   "subsidy_halving_interval": 210000,
   "pow": {
-    "limit": "00000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "limit": "000001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
     "target_spacing": 600,
     "difficulty_retarget_interval": 2016,
-    "mindiff_blocks": "bip94"
+    "mindiff_blocks": "no"
   },
   "net": {
-    "default_port": 48333,
-    "magic": "1c163f28",
+    "default_port": 21831,
+    "magic": "4f4e4934",
     "dns_seeds": [
-      "seed.testnet4.bitcoin.sprovoost.nl.",
-      "seed.testnet4.wiz.biz."
     ]
   },
   "addresses": {
-    "bech32_hrp": "tb"
+    "bech32_hrp": "to"
   }
 }

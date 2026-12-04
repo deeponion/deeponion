@@ -20,7 +20,7 @@ from test_framework.wallet import MiniWallet
 START_HEIGHT = 199
 # Hardcoded in regtest chainparams
 SNAPSHOT_BASE_BLOCK_HEIGHT = 299
-SNAPSHOT_BASE_BLOCK_HASH = "0c552ced4721c249a389eb9b08cb8da261cd46f0e7b5f9d064d48f3113406853"
+SNAPSHOT_BASE_BLOCK_HASH = "14bf2a9686c6ca7e1cf07d1df222fddf9415d0433b72a5c283784e5b669dfbf5"
 
 
 class BitcoinChainstateTest(BitcoinTestFramework):

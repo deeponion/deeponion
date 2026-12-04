@@ -33,7 +33,6 @@ from test_framework.script import (
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
-    assert_greater_than,
     assert_raises_rpc_error,
     softfork_active,
 )
@@ -47,14 +46,7 @@ NOT_FINAL_ERROR = "non-BIP68-final"
 class BIP68Test(BitcoinTestFramework):
     def set_test_params(self):
         self.num_nodes = 2
-        self.extra_args = [
-            [
-                '-testactivationheight=csv@432',
-            ],
-            [
-                '-testactivationheight=csv@432',
-            ],
-        ]
+        # DeepOnion: BIP68 (CSV) is active from block 1.
 
     def run_test(self):
         self.relayfee = self.nodes[0].getnetworkinfo()["relayfee"]
@@ -69,11 +61,11 @@ class BIP68Test(BitcoinTestFramework):
         self.log.info("Running test sequence-lock-unconfirmed-inputs")
         self.test_sequence_lock_unconfirmed_inputs()
 
-        self.log.info("Running test BIP68 not consensus before activation")
-        self.test_bip68_not_consensus()
+        self.log.info("Running test BIP68 is consensus")
+        self.test_bip68_consensus()
 
-        self.log.info("Activating BIP68 (and 112/113)")
-        self.activateCSV()
+        self.log.info("Mining to height 431 so node 0's chain is the most-work chain")
+        self.mine_to_upstream_activation_height()
 
         self.log.info("Verifying version=2 transactions are standard.")
         self.log.info("Note that version=2 transactions are always standard (independent of BIP68 activation status).")
@@ -342,12 +334,10 @@ class BIP68Test(BitcoinTestFramework):
         self.nodes[0].invalidateblock(self.nodes[0].getblockhash(cur_height+1))
         self.generate(self.wallet, 10, sync_fun=self.no_op)
 
-    # Make sure that BIP68 isn't being used to validate blocks prior to
-    # activation height.  If more blocks are mined prior to this test
-    # being run, then it's possible the test has activated the soft fork, and
-    # this test should be moved to run earlier, or deleted.
-    def test_bip68_not_consensus(self):
-        assert not softfork_active(self.nodes[0], 'csv')
+    # DeepOnion: BIP68 is enforced on every block, so a block that violates it
+    # is rejected.
+    def test_bip68_consensus(self):
+        assert softfork_active(self.nodes[0], 'csv')
 
         tx1 = self.wallet.send_self_transfer(from_node=self.nodes[0])["tx"]
 
@@ -376,24 +366,24 @@ class BIP68Test(BitcoinTestFramework):
 
         assert_raises_rpc_error(-26, NOT_FINAL_ERROR, self.wallet.sendrawtransaction, from_node=self.nodes[0], tx_hex=tx3.serialize().hex())
 
-        # make a block that violates bip68; ensure that the tip updates
+        # make a block that violates bip68; ensure that it is rejected
+        tip = self.nodes[0].getbestblockhash()
         block = create_block(tmpl=self.nodes[0].getblocktemplate(NORMAL_GBT_REQUEST_PARAMS), txlist=[tx1, tx2, tx3])
         add_witness_commitment(block)
         block.solve()
 
-        assert_equal(None, self.nodes[0].submitblock(block.serialize().hex()))
-        assert_equal(self.nodes[0].getbestblockhash(), block.hash_hex)
-
-    def activateCSV(self):
-        # activation should happen at block height 432 (3 periods)
-        # getblockchaininfo will show CSV as active at block 431 (144 * 3 -1) since it's returning whether CSV is active for the next block.
-        min_activation_height = 432
-        height = self.nodes[0].getblockcount()
-        assert_greater_than(min_activation_height - height, 2)
-        self.generate(self.wallet, min_activation_height - height - 2, sync_fun=self.no_op)
-        assert not softfork_active(self.nodes[0], 'csv')
+        assert_equal('bad-txns-nonfinal', self.nodes[0].submitblock(block.serialize().hex()))
+        assert_equal(self.nodes[0].getbestblockhash(), tip)
+        # Mine the transactions that are valid (tx3 stays unmined).
         self.generate(self.wallet, 1, sync_fun=self.no_op)
-        assert softfork_active(self.nodes[0], 'csv')
+
+    def mine_to_upstream_activation_height(self):
+        # DeepOnion: upstream mines here until CSV activates at height 432. CSV
+        # is active from block 1 now, but the blocks are still needed: node 0
+        # invalidated a mocktimed branch earlier, and its chain must have more
+        # work than that branch before node 1 can sync to it.
+        height = self.nodes[0].getblockcount()
+        self.generate(self.wallet, 431 - height, sync_fun=self.no_op)
         self.sync_blocks()
 
     # Use self.nodes[1] to test that version 2 transactions are standard.

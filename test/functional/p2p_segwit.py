@@ -214,13 +214,13 @@ class SegWitTest(BitcoinTestFramework):
         self.num_nodes = 2
         # whitelist peers to speed up tx relay / mempool sync
         self.noban_tx_relay = True
-        # This test tests SegWit both pre and post-activation, so use the normal BIP9 activation.
+        # DeepOnion: segwit is active from genesis, so only post-activation behaviour is tested.
         self.extra_args = [
             # -par=1 should not affect validation outcome or logging/reported failures. It is kept
             # here to exercise the code path still (as it is distinct for multithread script
             # validation).
-            ["-acceptnonstdtxn=1", f"-testactivationheight=segwit@{SEGWIT_HEIGHT}", "-par=1"],
-            ["-acceptnonstdtxn=0", f"-testactivationheight=segwit@{SEGWIT_HEIGHT}"],
+            ["-acceptnonstdtxn=1", "-par=1"],
+            ["-acceptnonstdtxn=0"],
         ]
 
     # Helper functions
@@ -255,18 +255,17 @@ class SegWitTest(BitcoinTestFramework):
         # Keep a place to store utxo's that can be used in later tests
         self.utxo = []
 
-        self.log.info("Starting tests before segwit activation")
-        self.segwit_active = False
+        # DeepOnion: segwit is active from genesis. The upstream pre-activation
+        # subtests (v0 outputs unspendable, unnecessary witness, witness tx relay
+        # before activation) can't apply and are not run.
+        self.segwit_active = True
         self.wallet = MiniWallet(self.nodes[0])
 
         self.test_non_witness_transaction()
-        self.test_v0_outputs_arent_spendable()
         self.test_block_relay()
-        self.test_unnecessary_witness_before_segwit_activation()
-        self.test_witness_tx_relay_before_segwit_activation()
         self.test_standardness_v0()
 
-        self.log.info("Advancing to segwit activation")
+        self.log.info("Advancing to the upstream segwit activation height")
         self.advance_to_segwit_active()
 
         # Segwit status 'active'
@@ -653,14 +652,11 @@ class SegWitTest(BitcoinTestFramework):
 
     @subtest
     def advance_to_segwit_active(self):
-        """Mine enough blocks to activate segwit."""
-        assert not softfork_active(self.nodes[0], 'segwit')
-        height = self.nodes[0].getblockcount()
-        self.generate(self.nodes[0], SEGWIT_HEIGHT - height - 2)
-        assert not softfork_active(self.nodes[0], 'segwit')
-        self.generate(self.nodes[0], 1)
+        """Mine up to the height where upstream activates segwit, so later subtests see the same chain height."""
         assert softfork_active(self.nodes[0], 'segwit')
-        self.segwit_active = True
+        height = self.nodes[0].getblockcount()
+        self.generate(self.nodes[0], SEGWIT_HEIGHT - height - 1)
+        assert softfork_active(self.nodes[0], 'segwit')
 
     @subtest
     def test_p2sh_witness(self):

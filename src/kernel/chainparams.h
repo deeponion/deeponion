@@ -138,7 +138,6 @@ public:
 
     struct DeploymentOptions {
         std::unordered_map<Consensus::DeploymentPos, VersionBitsParameters> version_bits_parameters{};
-        std::unordered_map<Consensus::BuriedDeployment, int> activation_heights{};
     };
 
     /**
@@ -156,7 +155,6 @@ public:
     struct RegTestOptions {
         DeploymentOptions dep_opts{};
         bool fastprune{false};
-        bool enforce_bip94{false};
     };
 
     struct MainNetOptions {

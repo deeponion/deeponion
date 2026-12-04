@@ -1,7 +1,7 @@
 {
   "chain": "signet",
   "test_chain": true,
-  "genesis": "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6",
+  "genesis": "000000460d2aed88bb348827a9350c30214a769b8479a7eea27687015e719c2d",
   "subsidy_halving_interval": 210000,
   "signet": {
     "challenge": "512102f7561d208dd9ae99bf497273e16f389bdbd6c4742ddb8e6b216e64fa2928ad8f51ae"
@@ -13,12 +13,12 @@
     "mindiff_blocks": "no"
   },
   "net": {
-    "default_port": 38333,
+    "default_port": 32189,
     "magic": "a5df2dcb",
     "dns_seeds": [
     ]
   },
   "addresses": {
-    "bech32_hrp": "tb"
+    "bech32_hrp": "to"
   }
 }

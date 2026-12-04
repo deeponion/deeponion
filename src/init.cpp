@@ -187,7 +187,7 @@ static constexpr int MIN_CORE_FDS = MIN_LEVELDB_FDS + NUM_FDS_MESSAGE_CAPTURE;
 /**
  * The PID file facilities.
  */
-static const char* BITCOIN_PID_FILENAME = "bitcoind.pid";
+static const char* BITCOIN_PID_FILENAME = "DeepOniond.pid"; // DeepOnion: pid file name
 /**
  * True if this process has created a PID file.
  * Used to determine whether we should remove the PID file on shutdown.
@@ -969,6 +969,10 @@ bool AppInitParameterInteraction(const ArgsManager& args)
     // on the command line or in this chain's section of the config file.
     ChainType chain = args.GetChainType();
     if (chain == ChainType::SIGNET) {
+        // DeepOnion: there is no default DeepOnion signet; a challenge is required.
+        if (args.GetArgs("-signetchallenge").empty()) {
+            return InitError(_("There is no default signet network. Use -signetchallenge to specify the signet's block challenge."));
+        }
         LogInfo("Signet derived magic (message start): %s", HexStr(chainparams.MessageStart()));
     }
     bilingual_str errors;
@@ -1184,9 +1188,6 @@ bool AppInitParameterInteraction(const ArgsManager& args)
 
     // Prevent setting deployment parameters on mainnet.
     if (chainparams.GetChainType() == ChainType::MAIN) {
-        if (args.IsArgSet("-testactivationheight")) {
-            return InitError(_("The -testactivationheight option may not be used on mainnet."));
-        }
         if (args.IsArgSet("-vbparams")) {
             return InitError(_("The -vbparams option may not be used on mainnet."));
         }

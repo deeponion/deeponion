@@ -4,7 +4,9 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test BIP65 (CHECKLOCKTIMEVERIFY).
 
-Test that the CHECKLOCKTIMEVERIFY soft-fork activates.
+Test that the CHECKLOCKTIMEVERIFY soft-fork is enforced.
+
+DeepOnion: BIP65 is active from block 1, so there is no pre-activation phase.
 """
 
 from test_framework.blocktools import (
@@ -75,7 +77,7 @@ def cltv_validate(tx, height):
     cltv_modify_tx(tx, prepend_scriptsig=scheme[0], nsequence=scheme[1], nlocktime=scheme[2])
 
 
-CLTV_HEIGHT = 111
+CLTV_HEIGHT = 111  # DeepOnion: height the test reaches; BIP65 itself is active from block 1
 
 
 class BIP65Test(BitcoinTestFramework):
@@ -84,7 +86,6 @@ class BIP65Test(BitcoinTestFramework):
         # whitelist peers to speed up tx relay / mempool sync
         self.noban_tx_relay = True
         self.extra_args = [[
-            f'-testactivationheight=cltv@{CLTV_HEIGHT}',
             '-acceptnonstdtxn=1',  # cltv_invalidate is nonstandard
         ]]
         self.setup_clean_chain = True
@@ -93,7 +94,7 @@ class BIP65Test(BitcoinTestFramework):
     def test_cltv_info(self, *, is_active):
         assert_equal(self.nodes[0].getdeploymentinfo()['deployments']['bip65'], {
                 "active": is_active,
-                "height": CLTV_HEIGHT,
+                "height": 1,
                 "type": "buried",
             },
         )
@@ -102,35 +103,17 @@ class BIP65Test(BitcoinTestFramework):
         peer = self.nodes[0].add_p2p_connection(P2PInterface())
         wallet = MiniWallet(self.nodes[0], mode=MiniWalletMode.RAW_OP_TRUE)
 
-        self.test_cltv_info(is_active=False)
+        self.test_cltv_info(is_active=True)  # DeepOnion: active from the first block
 
-        self.log.info("Mining %d blocks", CLTV_HEIGHT - 2)
+        self.log.info("Mining %d blocks", CLTV_HEIGHT - 1)
         self.generate(wallet, 10)
-        self.generate(self.nodes[0], CLTV_HEIGHT - 2 - 10)
-        assert_equal(self.nodes[0].getblockcount(), CLTV_HEIGHT - 2)
+        self.generate(self.nodes[0], CLTV_HEIGHT - 1 - 10)
+        assert_equal(self.nodes[0].getblockcount(), CLTV_HEIGHT - 1)
 
-        self.log.info("Test that invalid-according-to-CLTV transactions can still appear in a block")
-
-        # create one invalid tx per CLTV failure reason (5 in total) and collect them
-        invalid_cltv_txs = []
-        for i in range(5):
-            spendtx = wallet.create_self_transfer()['tx']
-            cltv_invalidate(spendtx, i)
-            invalid_cltv_txs.append(spendtx)
-
-        tip = self.nodes[0].getbestblockhash()
-        block_time = self.nodes[0].getblockheader(tip)['mediantime'] + 1
-        block = create_block(int(tip, 16), height=CLTV_HEIGHT - 1, ntime=block_time, version=3, txlist=invalid_cltv_txs)
-        block.solve()
-
-        self.test_cltv_info(is_active=False)  # Not active as of current tip and next block does not need to obey rules
-        peer.send_and_ping(msg_block(block))
-        self.test_cltv_info(is_active=True)  # Not active as of current tip, but next block must obey rules
-        assert_equal(self.nodes[0].getbestblockhash(), block.hash_hex)
-
-        self.log.info("Test that blocks must now be at least version 4")
-        tip = block.hash_int
-        block_time += 1
+        self.log.info("Test that blocks must be at least version 4")
+        tip_hex = self.nodes[0].getbestblockhash()
+        tip = int(tip_hex, 16)
+        block_time = self.nodes[0].getblockheader(tip_hex)['mediantime'] + 1
         block = create_block(tip, height=CLTV_HEIGHT, ntime=block_time, version=3)
         block.solve()
 
@@ -194,9 +177,8 @@ class BIP65Test(BitcoinTestFramework):
         block.hashMerkleRoot = block.calc_merkle_root()
         block.solve()
 
-        self.test_cltv_info(is_active=True)  # Not active as of current tip, but next block must obey rules
         peer.send_and_ping(msg_block(block))
-        self.test_cltv_info(is_active=True)  # Active as of current tip
+        self.test_cltv_info(is_active=True)
         assert_equal(self.nodes[0].getbestblockhash(), block.hash_hex)
 
 

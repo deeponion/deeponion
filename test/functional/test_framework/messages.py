@@ -88,11 +88,14 @@ DEFAULT_MEMPOOL_EXPIRY_HOURS = 336  # hours
 TX_MIN_STANDARD_VERSION = 1
 TX_MAX_STANDARD_VERSION = 3
 
+# DeepOnion: network magic ("ONIO", "ONI4", "ONIR"). There is no default
+# signet; the "signet" entry is the magic derived from the OP_TRUE placeholder
+# challenge that signet params use when no -signetchallenge is given.
 MAGIC_BYTES = {
-    "mainnet": b"\xf9\xbe\xb4\xd9",
-    "testnet4": b"\x1c\x16\x3f\x28",
-    "regtest": b"\xfa\xbf\xb5\xda",
-    "signet": b"\x0a\x03\xcf\x40",
+    "mainnet": b"\x4f\x4e\x49\x4f",
+    "testnet4": b"\x4f\x4e\x49\x34",
+    "regtest": b"\x4f\x4e\x49\x52",
+    "signet": b"\x54\xd2\x6f\xbd",
 }
 
 def sha256(s):

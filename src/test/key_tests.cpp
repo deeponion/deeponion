@@ -24,16 +24,16 @@
 using namespace util::hex_literals;
 using util::ToString;
 
-static const std::string strSecret1 = "5HxWvvfubhXpYYpS3tJkw6fq9jE9j18THftkZjHHfmFiWtmAbrj";
-static const std::string strSecret2 = "5KC4ejrDjv152FGwP386VD1i2NYc5KkfSMyv1nGy1VGDxGHqVY3";
-static const std::string strSecret1C = "Kwr371tjA9u2rFSMZjTNun2PXXP3WPZu2afRHTcta6KxEUdm1vEw";
-static const std::string strSecret2C = "L3Hq7a8FEQwJkW1M2GNKDW28546Vp5miewcCzSqUD9kCAXrJdS3g";
-static const std::string addr1 = "1QFqqMUD55ZV3PJEJZtaKCsQmjLT6JkjvJ";
-static const std::string addr2 = "1F5y5E5FMc5YzdJtB9hLaUe43GDxEKXENJ";
-static const std::string addr1C = "1NoJrossxPBKfCHuJXT4HadJrXRE9Fxiqs";
-static const std::string addr2C = "1CRj2HyM1CXWzHAXLQtiGLyggNT9WQqsDs";
+static const std::string strSecret1 = "8JuWoo4nHzQCgP7ue4AgmxdXZzenENyG7CGSXDBy8jrcvsEU88U";
+static const std::string strSecret2 = "8L94XcF6SCsTA5aQyCz2L4yQSdyEahbUFtMbyGBeUTs8NBEaV3T";
+static const std::string strSecret1C = "ZG2nZYKguzMQYpdVLYykZSYDvdTke3yKgLj9eLoQmAA1aGaQvBaY";
+static const std::string strSecret2C = "ZMUaa6ZCzFPgT5CUo5tgsAXxUABCwkB9JhfwML1zQDaFWKpVLvGc";
+static const std::string addr1 = "dcg8T8J8yKGLePr2WKsFxVNDR8XM6yczDx";
+static const std::string addr2 = "dTWFgzuBFqnQbdrgNug2Dm8rgfQrBy5ZR7";
+static const std::string addr1C = "dbDbUahorctBGCqhWHRjvs87Vvc88YmU3Y";
+static const std::string addr2C = "dQr1e4oGuSENbHiKYAsPudUVKme3YGwnUP";
 
-static const std::string strAddressBad = "1HV9Lc3sNHZxwj4Zk6fB38tEmBryq2cBiF";
+static const std::string strAddressBad = "dVuRxNsoGXGpYjcMwrdrgRP3Qb3spccpc1";
 
 
 BOOST_FIXTURE_TEST_SUITE(key_tests, BasicTestingSetup)

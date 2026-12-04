@@ -4,7 +4,9 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 """Test BIP66 (DER SIG).
 
-Test the DERSIG soft-fork activation on regtest.
+Test that the DERSIG soft-fork is enforced on regtest.
+
+DeepOnion: BIP66 is active from block 1, so there is no pre-activation phase.
 """
 
 from test_framework.blocktools import (
@@ -40,7 +42,7 @@ def unDERify(tx):
     tx.vin[0].scriptSig = CScript(newscript)
 
 
-DERSIG_HEIGHT = 102
+DERSIG_HEIGHT = 102  # DeepOnion: height the test reaches; BIP66 itself is active from block 1
 
 
 class BIP66Test(BitcoinTestFramework):
@@ -48,9 +50,6 @@ class BIP66Test(BitcoinTestFramework):
         self.num_nodes = 1
         # whitelist peers to speed up tx relay / mempool sync
         self.noban_tx_relay = True
-        self.extra_args = [[
-            f'-testactivationheight=dersig@{DERSIG_HEIGHT}',
-        ]]
         self.setup_clean_chain = True
         self.rpc_timeout = 240
 
@@ -62,7 +61,7 @@ class BIP66Test(BitcoinTestFramework):
         assert_equal(self.nodes[0].getdeploymentinfo()['deployments']['bip66'],
             {
                 "active": is_active,
-                "height": DERSIG_HEIGHT,
+                "height": 1,
                 "type": "buried",
             },
         )
@@ -71,31 +70,16 @@ class BIP66Test(BitcoinTestFramework):
         peer = self.nodes[0].add_p2p_connection(P2PInterface())
         self.miniwallet = MiniWallet(self.nodes[0], mode=MiniWalletMode.RAW_P2PK)
 
-        self.test_dersig_info(is_active=False)
+        self.test_dersig_info(is_active=True)  # DeepOnion: active from the first block
 
-        self.log.info("Mining %d blocks", DERSIG_HEIGHT - 2)
-        self.coinbase_txids = [self.nodes[0].getblock(b)['tx'][0] for b in self.generate(self.miniwallet, DERSIG_HEIGHT - 2)]
-
-        self.log.info("Test that a transaction with non-DER signature can still appear in a block")
-
-        spendtx = self.create_tx(self.coinbase_txids[0])
-        unDERify(spendtx)
-
-        tip = self.nodes[0].getbestblockhash()
-        block_time = self.nodes[0].getblockheader(tip)['mediantime'] + 1
-        block = create_block(int(tip, 16), height=DERSIG_HEIGHT - 1, ntime=block_time, txlist=[spendtx])
-        block.solve()
-
-        assert_equal(self.nodes[0].getblockcount(), DERSIG_HEIGHT - 2)
-        self.test_dersig_info(is_active=False)  # Not active as of current tip and next block does not need to obey rules
-        peer.send_and_ping(msg_block(block))
+        self.log.info("Mining %d blocks", DERSIG_HEIGHT - 1)
+        self.coinbase_txids = [self.nodes[0].getblock(b)['tx'][0] for b in self.generate(self.miniwallet, DERSIG_HEIGHT - 1)]
         assert_equal(self.nodes[0].getblockcount(), DERSIG_HEIGHT - 1)
-        self.test_dersig_info(is_active=True)  # Not active as of current tip, but next block must obey rules
-        assert_equal(self.nodes[0].getbestblockhash(), block.hash_hex)
 
-        self.log.info("Test that blocks must now be at least version 3")
-        tip = block.hash_int
-        block_time += 1
+        self.log.info("Test that blocks must be at least version 3")
+        tip_hex = self.nodes[0].getbestblockhash()
+        tip = int(tip_hex, 16)
+        block_time = self.nodes[0].getblockheader(tip_hex)['mediantime'] + 1
         block = create_block(tip, height=DERSIG_HEIGHT, ntime=block_time, version=2)
         block.solve()
 
@@ -142,9 +126,8 @@ class BIP66Test(BitcoinTestFramework):
         block.hashMerkleRoot = block.calc_merkle_root()
         block.solve()
 
-        self.test_dersig_info(is_active=True)  # Not active as of current tip, but next block must obey rules
         peer.send_and_ping(msg_block(block))
-        self.test_dersig_info(is_active=True)  # Active as of current tip
+        self.test_dersig_info(is_active=True)
         assert_equal(self.nodes[0].getbestblockhash(), block.hash_hex)
 
 

@@ -6,6 +6,7 @@
 #ifndef BITCOIN_CONSENSUS_PARAMS_H
 #define BITCOIN_CONSENSUS_PARAMS_H
 
+#include <pos/params.h> // DeepOnion
 #include <script/verify_flags.h>
 #include <uint256.h>
 
@@ -88,29 +89,9 @@ struct BIP9Deployment {
 struct Params {
     uint256 hashGenesisBlock;
     int nSubsidyHalvingInterval;
-    /**
-     * Hashes of blocks that
-     * - are known to be consensus valid, and
-     * - buried in the chain, and
-     * - fail if the default script verify flags are applied.
-     */
-    std::map<uint256, script_verify_flags> script_flag_exceptions;
-    /** Block height and hash at which BIP34 becomes active */
-    int BIP34Height;
-    uint256 BIP34Hash;
-    /** Block height at which BIP65 becomes active */
-    int BIP65Height;
-    /** Block height at which BIP66 becomes active */
-    int BIP66Height;
-    /** Block height at which CSV (BIP68, BIP112 and BIP113) becomes active */
-    int CSVHeight;
-    /** Block height at which Segwit (BIP141, BIP143 and BIP147) becomes active.
-     * Note that segwit v0 script rules are enforced on all blocks except the
-     * BIP 16 exception blocks. */
-    int SegwitHeight;
-    /** Don't warn about unknown BIP 9 activations below this height.
-     * This prevents us from warning about the CSV, segwit and taproot activations. */
-    int MinBIP9WarningHeight;
+    // DeepOnion: no per-network activation heights, script flag exceptions or
+    // MinBIP9WarningHeight. Every buried deployment is active from the first
+    // block a rule can apply to (see DeploymentHeight below).
     std::array<BIP9Deployment,MAX_VERSION_BITS_DEPLOYMENTS> vDeployments;
     /** Proof of work parameters */
     uint256 powLimit;
@@ -140,19 +121,25 @@ struct Params {
     bool signet_blocks{false};
     std::vector<uint8_t> signet_challenge;
 
+    /** DeepOnion: proof-of-stake parameters. */
+    PoSParams pos;
+
+    /**
+     * DeepOnion: activation height of a buried deployment, the same on every
+     * network. Segwit applies from genesis; the others from block 1 because the
+     * genesis block is never validated against them (its coinbase carries no
+     * BIP34 height).
+     */
     int DeploymentHeight(BuriedDeployment dep) const
     {
         switch (dep) {
         case DEPLOYMENT_HEIGHTINCB:
-            return BIP34Height;
         case DEPLOYMENT_CLTV:
-            return BIP65Height;
         case DEPLOYMENT_DERSIG:
-            return BIP66Height;
         case DEPLOYMENT_CSV:
-            return CSVHeight;
+            return 1;
         case DEPLOYMENT_SEGWIT:
-            return SegwitHeight;
+            return 0;
         } // no default case, so the compiler can warn about missing cases
         return std::numeric_limits<int>::max();
     }

@@ -35,16 +35,9 @@ FUZZ_TARGET(utxo_total_supply)
 {
     SeedRandomStateForTest(SeedRand::ZEROS);
     FuzzedDataProvider fuzzed_data_provider(buffer.data(), buffer.size());
-    FakeNodeClock clock{ConsumeTime(fuzzed_data_provider, /*min=*/1296688602)}; // regtest genesis block timestamp
+    FakeNodeClock clock{ConsumeTime(fuzzed_data_provider, /*min=*/1767225600)}; // regtest genesis block timestamp
     /** The testing setup that creates a chainman only (no chainstate) */
-    ChainTestingSetup test_setup{
-        ChainType::REGTEST,
-        {
-            .extra_args = {
-                "-testactivationheight=bip34@2",
-            },
-        },
-    };
+    ChainTestingSetup test_setup{ChainType::REGTEST};
     // Create chainstate
     test_setup.LoadVerifyActivateChainstate();
     auto& node{test_setup.m_node};
@@ -115,7 +108,10 @@ FUZZ_TARGET(utxo_total_supply)
     // Get at which height we duplicate the coinbase
     // Assuming that the fuzzer will mine relatively short chains (less than 200 blocks), we want the duplicate coinbase to be not too high.
     // Up to 300 seems reasonable.
-    int64_t duplicate_coinbase_height = fuzzed_data_provider.ConsumeIntegralInRange(0, 300);
+    // DeepOnion: BIP34 applies from block 1, so block 1's coinbase must commit to
+    // height 1 and no later coinbase can duplicate it. The fuzzer still checks
+    // that the UTXO set total matches the issued supply.
+    int64_t duplicate_coinbase_height = 1;
     // Avoid bad-cb-length error at heights <= 16. Pad the BIP34-encoded height
     // with OP_0 to satisfy the minimum 2-byte coinbase scriptSig length.
     CScript duplicate_coinbase_script = CScript() << duplicate_coinbase_height;

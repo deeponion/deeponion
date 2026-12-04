@@ -32,7 +32,7 @@
 #include <utility>
 #include <variant>
 
-const char * const BITCOIN_CONF_FILENAME = "bitcoin.conf";
+const char * const BITCOIN_CONF_FILENAME = "DOnion.conf"; // DeepOnion: config file name
 const char * const BITCOIN_SETTINGS_FILENAME = "settings.json";
 
 ArgsManager gArgs;
@@ -845,7 +845,6 @@ std::string HelpMessageOpt(std::string_view option, std::string_view help_param,
 const std::vector<std::string> TEST_OPTIONS_DOC{
     "addrman (use deterministic addrman)",
     "reindex_after_failure_noninteractive_yes (When asked for a reindex after failure interactively, simulate as-if answered with 'yes')",
-    "bip94 (enforce BIP94 consensus rules)",
 };
 
 bool HasTestOption(const ArgsManager& args, const std::string& test_option)
@@ -858,19 +857,13 @@ bool HasTestOption(const ArgsManager& args, const std::string& test_option)
 
 fs::path GetDefaultDataDir()
 {
-    // Windows:
-    //   old: C:\Users\Username\AppData\Roaming\Bitcoin
-    //   new: C:\Users\Username\AppData\Local\Bitcoin
-    // macOS: ~/Library/Application Support/Bitcoin
-    // Unix-like: ~/.bitcoin
+    // DeepOnion: data directory name
+    // Windows: C:\Users\Username\AppData\Local\DOnion
+    // macOS: ~/Library/Application Support/DOnion
+    // Unix-like: ~/.DOnion
 #ifdef WIN32
-    // Windows
-    // Check for existence of datadir in old location and keep it there
-    fs::path legacy_path = GetSpecialFolderPath(CSIDL_APPDATA) / "Bitcoin";
-    if (fs::exists(legacy_path)) return legacy_path;
-
-    // Otherwise, fresh installs can start in the new, "proper" location
-    return GetSpecialFolderPath(CSIDL_LOCAL_APPDATA) / "Bitcoin";
+    // Windows (a new chain has no legacy Roaming location to check)
+    return GetSpecialFolderPath(CSIDL_LOCAL_APPDATA) / "DOnion";
 #else
     fs::path pathRet;
     char* pszHome = getenv("HOME");
@@ -880,10 +873,10 @@ fs::path GetDefaultDataDir()
         pathRet = fs::path(pszHome);
 #ifdef __APPLE__
     // macOS
-    return pathRet / "Library/Application Support/Bitcoin";
+    return pathRet / "Library/Application Support/DOnion";
 #else
     // Unix-like
-    return pathRet / ".bitcoin";
+    return pathRet / ".DOnion";
 #endif
 #endif
 }

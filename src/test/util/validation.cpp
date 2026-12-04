@@ -51,7 +51,8 @@ void TestChainstateManager::ResetIbd()
 
 void TestChainstateManager::JumpOutOfIbd()
 {
-    Assert(IsInitialBlockDownload());
+    // DeepOnion: no assert that we start in IBD. The new chain has no minimum
+    // chain work, so a node at a recent genesis is already out of IBD.
     m_cached_is_ibd = false;
     Assert(!IsInitialBlockDownload());
 }

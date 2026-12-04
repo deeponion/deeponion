@@ -453,8 +453,9 @@ FUZZ_TARGET(connect_block, .init = initialize_connect_block)
     std::vector<CTxIn> additional_txins;
     CBlock block = ConsumeBlock(fuzzed_data_provider, *g_blocks.back(), active_tip->nHeight + 1, additional_txins);
 
-    // Duplicate a transaction (not the coinbase) from the previous block
-    // to hit the BIP30 check.
+    // Duplicate a transaction (not the coinbase) from the previous block.
+    // DeepOnion: there is no BIP30 check; the duplicate fails because its
+    // inputs are already spent.
     if (fuzzed_data_provider.ConsumeBool()) {
         const auto& duplicates = g_blocks.back()->vtx;
         block.vtx.push_back(duplicates[fuzzed_data_provider.ConsumeIntegralInRange<size_t>(1, duplicates.size() - 1)]);

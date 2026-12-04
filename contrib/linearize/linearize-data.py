@@ -287,9 +287,9 @@ if __name__ == '__main__':
     settings['rev_hash_bytes'] = settings['rev_hash_bytes'].lower()
 
     if 'netmagic' not in settings:
-        settings['netmagic'] = 'f9beb4d9'
+        settings['netmagic'] = '4f4e494f'  # DeepOnion mainnet
     if 'genesis' not in settings:
-        settings['genesis'] = '000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f'
+        settings['genesis'] = '00000193f770e97bcdcbf7f8344a5d62ed5ced23ae5b8266365b6ce4befa7907'  # DeepOnion mainnet
     if 'input' not in settings:
         settings['input'] = 'input'
     if 'hashlist' not in settings:

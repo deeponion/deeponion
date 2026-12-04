@@ -15,7 +15,7 @@
 #
 # Settings (environment variables):
 #   BIN_DIR         directory with the binaries     (default: <repo>/build/bin)
-#   DAEMON, CLI     binary names                    (default: bitcoind, bitcoin-cli)
+#   DAEMON, CLI     binary names                    (default: DeepOniond, DeepOnion-cli)
 #   CHAIN           chain to run                    (default: regtest)
 #   NODES           number of nodes                 (default: 3)
 #   BASE_DIR        data root, wiped on start       (default: ${TMPDIR:-/tmp}/deeponion-localnet)
@@ -32,8 +32,8 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BIN_DIR="${BIN_DIR:-${REPO_ROOT}/build/bin}"
-DAEMON="${DAEMON:-bitcoind}"
-CLI="${CLI:-bitcoin-cli}"
+DAEMON="${DAEMON:-DeepOniond}"
+CLI="${CLI:-DeepOnion-cli}"
 CHAIN="${CHAIN:-regtest}"
 NODES="${NODES:-3}"
 BASE_DIR="${BASE_DIR:-${TMPDIR:-/tmp}/deeponion-localnet}"

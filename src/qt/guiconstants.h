@@ -46,13 +46,14 @@ inline constexpr int TOOLTIP_WRAP_THRESHOLD = 80;
 /* Number of frames in spinner animation */
 #define SPINNER_FRAMES 36
 
-#define QAPP_ORG_NAME "Bitcoin"
-#define QAPP_ORG_DOMAIN "bitcoin.org"
-#define QAPP_APP_NAME_DEFAULT "Bitcoin-Qt"
-#define QAPP_APP_NAME_TESTNET "Bitcoin-Qt-testnet"
-#define QAPP_APP_NAME_TESTNET4 "Bitcoin-Qt-testnet4"
-#define QAPP_APP_NAME_SIGNET "Bitcoin-Qt-signet"
-#define QAPP_APP_NAME_REGTEST "Bitcoin-Qt-regtest"
+// DeepOnion: Qt settings names (separate from Bitcoin Core's)
+#define QAPP_ORG_NAME "DeepOnion"
+#define QAPP_ORG_DOMAIN "deeponion.org"
+#define QAPP_APP_NAME_DEFAULT "DeepOnion-Qt"
+#define QAPP_APP_NAME_TESTNET "DeepOnion-Qt-testnet"
+#define QAPP_APP_NAME_TESTNET4 "DeepOnion-Qt-testnet4"
+#define QAPP_APP_NAME_SIGNET "DeepOnion-Qt-signet"
+#define QAPP_APP_NAME_REGTEST "DeepOnion-Qt-regtest"
 
 /* One gigabyte (GB) in bytes */
 inline constexpr uint64_t GB_BYTES{1'000'000'000};

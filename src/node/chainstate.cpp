@@ -137,7 +137,7 @@ static ChainstateLoadResult CompleteChainstateInitialization(
     if (std::any_of(chainstates.begin(), chainstates.end(),
                     [](const auto& cs) EXCLUSIVE_LOCKS_REQUIRED(cs_main) { return cs->NeedsRedownload(); })) {
         return {ChainstateLoadStatus::FAILURE, strprintf(_("Witness data for blocks after height %d requires validation. Please restart with -reindex."),
-                                                         chainman.GetConsensus().SegwitHeight)};
+                                                         chainman.GetConsensus().DeploymentHeight(Consensus::DEPLOYMENT_SEGWIT))};
     };
 
     // Now that chainstates are loaded and we're able to flush to

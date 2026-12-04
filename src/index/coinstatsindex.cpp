@@ -125,12 +125,6 @@ bool CoinStatsIndex::CustomAppend(const interfaces::BlockInfo& block)
             const auto& tx{block.data->vtx.at(i)};
             const bool is_coinbase{tx->IsCoinBase()};
 
-            // Skip duplicate txid coinbase transactions (BIP30).
-            if (is_coinbase && IsBIP30Unspendable(block.hash, block.height)) {
-                m_total_unspendables_bip30 += block_subsidy;
-                continue;
-            }
-
             for (uint32_t j = 0; j < tx->vout.size(); ++j) {
                 const CTxOut& out{tx->vout[j]};
                 const Coin coin{out, block.height, is_coinbase};
@@ -353,10 +347,6 @@ bool CoinStatsIndex::RevertBlock(const interfaces::BlockInfo& block)
     for (size_t i = 0; i < block.data->vtx.size(); ++i) {
         const auto& tx{block.data->vtx.at(i)};
         const bool is_coinbase{tx->IsCoinBase()};
-
-        if (is_coinbase && IsBIP30Unspendable(block.hash, block.height)) {
-            continue;
-        }
 
         for (uint32_t j = 0; j < tx->vout.size(); ++j) {
             const CTxOut& out{tx->vout[j]};

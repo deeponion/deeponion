@@ -37,7 +37,7 @@ class ScanblocksTest(BitcoinTestFramework):
         # send 1.0, mempool only
         # childkey 5 of `parent_key`
         wallet.send_to(from_node=node,
-                       scriptPubKey=address_to_scriptpubkey("mkS4HXoTYWRTescLGaUTGbtTTYX5EjJyEE"),
+                       scriptPubKey=address_to_scriptpubkey("tBqi3Ga4uPqUjoqifHoZ2cF3XceAhKgp6f"),
                        amount=1 * COIN)
 
         # mine a block and assure that the mined blockhash is in the filterresult
@@ -84,28 +84,30 @@ class ScanblocksTest(BitcoinTestFramework):
 
         # check that false-positives are included in the result now; note that
         # finding a false-positive at runtime would take too long, hence we simply
-        # use a pre-calculated one that collides with the regtest genesis block's
-        # coinbase output and verify that their BIP158 ranged hashes match
-        genesis_blockhash = node.getblockhash(0)
-        genesis_spks = bip158_relevant_scriptpubkeys(node, genesis_blockhash)
-        assert_equal(len(genesis_spks), 1)
-        genesis_coinbase_spk = list(genesis_spks)[0]
-        false_positive_spk = bytes.fromhex("001400000000000000000000000000000000000cadcb")
+        # use a pre-calculated one that collides with the coinbase output of
+        # block 1 of the cached chain and verify that their BIP158 ranged
+        # hashes match. DeepOnion: upstream uses the regtest genesis, but its
+        # only output is OP_RETURN, which BIP158 filters leave out.
+        block1_hash = node.getblockhash(1)
+        block1_spks = bip158_relevant_scriptpubkeys(node, block1_hash)
+        assert_equal(len(block1_spks), 1)
+        block1_coinbase_spk = list(block1_spks)[0]
+        false_positive_spk = bytes.fromhex("0014000000000000000000000000000000000025068f")
 
-        genesis_coinbase_hash = bip158_basic_element_hash(genesis_coinbase_spk, 1, genesis_blockhash)
-        false_positive_hash = bip158_basic_element_hash(false_positive_spk, 1, genesis_blockhash)
-        assert_equal(genesis_coinbase_hash, false_positive_hash)
+        block1_coinbase_hash = bip158_basic_element_hash(block1_coinbase_spk, 1, block1_hash)
+        false_positive_hash = bip158_basic_element_hash(false_positive_spk, 1, block1_hash)
+        assert_equal(block1_coinbase_hash, false_positive_hash)
 
-        assert genesis_blockhash in node.scanblocks(
-            "start", [{"desc": f"raw({genesis_coinbase_spk.hex()})"}], 0, 0)['relevant_blocks']
-        assert genesis_blockhash in node.scanblocks(
-            "start", [{"desc": f"raw({false_positive_spk.hex()})"}], 0, 0)['relevant_blocks']
+        assert block1_hash in node.scanblocks(
+            "start", [{"desc": f"raw({block1_coinbase_spk.hex()})"}], 1, 1)['relevant_blocks']
+        assert block1_hash in node.scanblocks(
+            "start", [{"desc": f"raw({false_positive_spk.hex()})"}], 1, 1)['relevant_blocks']
 
         # check that the filter_false_positives option works
-        assert genesis_blockhash in node.scanblocks(
-            "start", [{"desc": f"raw({genesis_coinbase_spk.hex()})"}], 0, 0, "basic", {"filter_false_positives": True})['relevant_blocks']
-        assert genesis_blockhash not in node.scanblocks(
-            "start", [{"desc": f"raw({false_positive_spk.hex()})"}], 0, 0, "basic", {"filter_false_positives": True})['relevant_blocks']
+        assert block1_hash in node.scanblocks(
+            "start", [{"desc": f"raw({block1_coinbase_spk.hex()})"}], 1, 1, "basic", {"filter_false_positives": True})['relevant_blocks']
+        assert block1_hash not in node.scanblocks(
+            "start", [{"desc": f"raw({false_positive_spk.hex()})"}], 1, 1, "basic", {"filter_false_positives": True})['relevant_blocks']
 
         # test node with disabled blockfilterindex
         assert_raises_rpc_error(-1, "Index is not enabled for filtertype basic",

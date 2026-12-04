@@ -61,12 +61,12 @@ BOOST_AUTO_TEST_CASE(MiningInterface)
     should_be_nullptr = block_template->waitNext(wait_options);
     BOOST_REQUIRE(should_be_nullptr == nullptr);
 
-    // One second later the difficulty drops and it returns a new template
-    // Note that we can't test the actual difficulty change, because the
-    // difficulty is already at 1.
+    // DeepOnion: testnet4 has no 20-minute minimum-difficulty rule
+    // (fPowAllowMinDifficultyBlocks is regtest-only), so a second later there
+    // is still no better template.
     clock += 1s;
-    block_template = block_template->waitNext(wait_options);
-    BOOST_REQUIRE(block_template);
+    should_be_nullptr = block_template->waitNext(wait_options);
+    BOOST_REQUIRE(should_be_nullptr == nullptr);
 }
 
 BOOST_AUTO_TEST_SUITE_END()
