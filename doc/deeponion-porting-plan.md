@@ -90,7 +90,95 @@ Done when no consensus code path depends on block height except the reward sched
 coinbase maturity and DeepOnion's PoS rules. `git grep -n 'Height' src/consensus src/kernel/chainparams.cpp src/validation.cpp`
 must show only those.
 
-## 4. Phases
+## 4. Proof-of-stake improvements a new chain allows
+
+Master's PoS is the 2012-era Peercoin/NovaCoin design ("PoS v1/v2"), with coin age and
+stake modifier v1. A new genesis is the only cheap moment to adopt what PoS chains learned since.
+Each item has a recommendation; together they would form the DeepOnion 2 consensus spec.
+
+### Kernel and stake modifier
+
+1. **Weight by amount, not coin age (PoS v3 style, recommended).** Coin age lets coins sit offline
+   and accumulate weight, then stake in bursts. That rewards staking only now and then, and makes
+   attacks with dormant coins cheaper. Use: kernel weight = UTXO amount, a minimum stake age (or
+   minimum confirmation depth) before an output can stake, and no maximum age. This also removes
+   `GetCoinAge` and the need for tx `nTime` (decision 1).
+2. **Stake modifier v2 (recommended).** Replace master's `ComputeNextStakeModifier`. It selects
+   blocks across timed intervals using `MODIFIER_INTERVAL_RATIO`, entropy bits and modifier
+   checksums. Use instead `modifier = hash(prev_modifier, kernel_prevout_hash)` per block. Simpler,
+   deterministic, and it needs no stake-modifier checkpoints.
+3. **Timestamp mask (recommended).** Require coinstake/block timestamps to be a multiple of a small
+   interval (e.g. 16 s). Each UTXO then gets one kernel attempt per interval instead of one per
+   second, which cuts both the attempts available to grind and the CPU used by staking.
+
+### Security
+
+4. **"Fake Stake" resource-exhaustion defences (required).** In 2019 the "Fake Stake" disclosure
+   showed that many PoS chains wrote unvalidated PoS blocks and headers to disk and memory,
+   letting attackers with no stake fill them up. Bitcoin 32's defence (headers presync, minimum
+   chain work) is based on proof-of-work and does not apply to PoS headers. Required:
+   - check the kernel and block signature before storing a block;
+   - accept PoS headers only near our active tip, or only from peers that have delivered valid blocks;
+   - limit unconnected headers and blocks per peer, and disconnect peers who send invalid stake.
+
+   This drives decision 2 and has to be designed together with headers sync.
+5. **Long-range attack protection (required).** Old keys cost nothing to reuse, so an attacker who
+   gets hold of keys that once held stake can build an alternative history from far back. Use:
+   - a maximum reorg depth: nodes refuse to reorg deeper than N blocks, which gives finality after N blocks;
+   - checkpoints and `assumevalid` updated in each release, so new nodes start from a recent trusted point.
+
+   Master has neither.
+6. **Tight future-timestamp limit (required).** Master inherited Bitcoin's `MAX_FUTURE_BLOCK_TIME`
+   of 2 hours. With 60 s PoS blocks, that lets a staker try kernels up to 2 hours ahead and skew
+   difficulty. Use a limit of a few minutes (e.g. 15 s to 3 min) for PoS. Also check the
+   future-time rule and the BIP94 timewarp rule against PoS difficulty.
+7. **Block signature over the header hash with the coinstake key (keep).** Require low-S and
+   canonical encoding, and require that the signing key is the one the coinstake pays to. With
+   cold staking (item 9) the signing key is the staker key.
+
+### Chain design
+
+8. **PoW only to bootstrap, then pure PoS (recommended).** A PoS chain needs coins in many hands
+   before anyone can stake. Options:
+   - a short PoW phase (e.g. the first few thousand blocks) that ends at a fixed height;
+   - a genesis distribution, for example a snapshot of the current DeepOnion chain's balances that holders claim on the new chain.
+
+   Either way, running hybrid PoW+PoS forever, as master does, means two difficulty algorithms and
+   tricky interplay between PoW and PoS blocks (who wins ties, chainwork weighting). Ending PoW
+   removes that, and it makes decision 3 (X13 vs SHA256d) matter only for the bootstrap.
+9. **Cold (delegated) staking from genesis (strongly recommended).** The staking key and the
+   spending key differ. An always-online node stakes with a key that can only create coinstakes
+   that pay back to the same script, while the owner's spending key stays offline or on a hardware
+   wallet. Implement it as a taproot script path, or as a dedicated output type with a consensus
+   rule enforcing "coinstake pays back to the same script". Adding it at genesis avoids a later
+   soft fork, and it is the biggest security improvement for stakers.
+10. **Predictable reward model.** Prefer a fixed per-block PoS reward, or a fixed yearly
+    inflation rate, over a coin-age percentage. Transaction fees go to the staker. Note
+    `MAX_MONEY`: it is a consensus sanity bound (Bitcoin 32: 21M, master: 25M) that every amount
+    must stay below. With ongoing PoS inflation, either cap total supply in the reward schedule or
+    set `MAX_MONEY` far above any supply the schedule can reach.
+11. **Coinstake rules.** Minimum stake amount, coinstake maturity (master: coinbase maturity 40),
+    and whether one coinstake may combine or split inputs. Splitting and combining are wallet
+    policy, not consensus, and the wallet should default to sensible split/combine thresholds.
+12. **Block time and latency over Tor.** 60 s PoS blocks over Tor (seconds of latency per hop)
+    raise the share of blocks that get orphaned. Measure it on the test network (localnet with
+    added latency, then the public testnet) before fixing the target spacing. With 60 s blocks,
+    Bitcoin's 4M block weight allows 10x Bitcoin's throughput; decide whether that is wanted or
+    whether the block weight limit scales down.
+
+### Engineering
+
+13. **Keep the diff against upstream small.**
+    - Put the PoS code in its own files (e.g. `src/pos/`), with narrow hooks into
+      `validation.cpp`, `pow.cpp`, `net_processing.cpp` and the wallet.
+    - Leave internal Bitcoin names alone where users never see them.
+
+    This keeps rebasing onto Bitcoin 33 and later practical, so DeepOnion picks up upstream
+    security fixes.
+14. **Regtest for staking.** Give regtest a tiny minimum stake age, the timestamp mask and an easy
+    target, so functional tests and `localnet.sh` can stake within seconds.
+
+## 5. Phases
 
 Each phase ends with the branch building and Bitcoin's unit tests (`ctest`) and functional tests
 (`build/test/functional/test_runner.py`) passing. Tests whose expectations change with DeepOnion
@@ -111,6 +199,7 @@ tests.
   `Consensus::Params` fields.
 
 ### Phase 2: block format and PoS index data
+- Write the DeepOnion 2 consensus spec first: decisions 1 to 8 plus section 4. Phases 2 to 4 implement it.
 - Header PoS marker (decision 2), `vchBlockSig`, PoW hash (decision 3), tx `nTime` or not (decision 1).
 - `CBlockIndex` / `CDiskBlockIndex` PoS fields.
 
@@ -118,11 +207,15 @@ tests.
 - Separate PoW/PoS difficulty, rewards (decision 4), coinstake structure checks, block signature,
   stake modifier, kernel check (port `master:src/pos.cpp` into `src/kernel/` / `src/validation.cpp`
   without node globals such as `GetAdjustedTime`, which Bitcoin 32 no longer has).
-- Headers sync and chainwork for PoS headers.
+- PoS kernel per section 4 (amount weighting, modifier v2, timestamp mask), future-time limit,
+  maximum reorg depth.
+- Headers sync, chainwork and Fake Stake defences for PoS headers (section 4, item 4).
 - Exit check: a regtest network of several nodes mines PoW blocks, then stakes PoS blocks, and
   all nodes agree. Reorgs across PoW/PoS blocks are handled.
 
 ### Phase 4: wallet and staking
+- Cold staking (section 4, item 9): output type or taproot script path, wallet support for staker
+  and owner roles.
 - Coinstake creation on descriptor wallets (no legacy or BDB code; nothing to migrate), stake
   weight and balance, the staking thread and block signing, staking RPCs (`getstakinginfo`, a
   staking on/off switch).
