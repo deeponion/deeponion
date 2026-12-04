@@ -1,10 +1,8 @@
-// Copyright (c) 2009-2022 The Bitcoin Core developers
+// Copyright (c) 2009-present The Bitcoin Core developers
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#if defined(HAVE_CONFIG_H)
-#include <config/bitcoin-config.h>
-#endif
+#include <bitcoin-build-config.h> // IWYU pragma: keep
 
 #include <arith_uint256.h>
 #include <chain.h>
@@ -12,14 +10,16 @@
 #include <chainparamsbase.h>
 #include <clientversion.h>
 #include <common/args.h>
+#include <common/license_info.h>
 #include <common/system.h>
 #include <compat/compat.h>
 #include <core_io.h>
+#include <crypto/sha256.h>
 #include <streams.h>
+#include <univalue.h>
 #include <util/exception.h>
 #include <util/strencodings.h>
 #include <util/translation.h>
-#include <version.h>
 
 #include <atomic>
 #include <cstdio>
@@ -29,7 +29,7 @@
 
 static const int CONTINUE_EXECUTION=-1;
 
-const std::function<std::string(const char*)> G_TRANSLATION_FUN = nullptr;
+const TranslateFn G_TRANSLATION_FUN{nullptr};
 
 static void SetupBitcoinUtilArgs(ArgsManager &argsman)
 {
@@ -38,6 +38,7 @@ static void SetupBitcoinUtilArgs(ArgsManager &argsman)
     argsman.AddArg("-version", "Print version and exit", ArgsManager::ALLOW_ANY, OptionsCategory::OPTIONS);
 
     argsman.AddCommand("grind", "Perform proof of work on hex header string");
+    argsman.AddCommand("getchainparams", "Get hardcoded parameters for the selected chain");
 
     SetupChainParamsBaseOptions(argsman);
 }
@@ -53,15 +54,18 @@ static int AppInitUtil(ArgsManager& args, int argc, char* argv[])
         return EXIT_FAILURE;
     }
 
-    if (HelpRequested(args) || args.IsArgSet("-version")) {
+    if (HelpRequested(args) || args.GetBoolArg("-version", false)) {
         // First part of help message is specific to this utility
-        std::string strUsage = PACKAGE_NAME " bitcoin-util utility version " + FormatFullVersion() + "\n";
+        std::string strUsage = CLIENT_NAME " bitcoin-util utility version " + FormatFullVersion() + "\n";
 
-        if (args.IsArgSet("-version")) {
+        if (args.GetBoolArg("-version", false)) {
             strUsage += FormatParagraph(LicenseInfo());
         } else {
             strUsage += "\n"
-                "Usage:  bitcoin-util [options] [commands]  Do stuff\n";
+                "The bitcoin-util tool provides bitcoin related functionality that does not rely on the ability to access a running node. Available [commands] are listed below.\n"
+                "\n"
+                "Usage:  bitcoin-util [options] [command]\n"
+                "or:     bitcoin-util [options] grind <hex-block-header>\n";
             strUsage += "\n" + args.GetHelpMessage();
         }
 
@@ -149,10 +153,68 @@ static int Grind(const std::vector<std::string>& args, std::string& strPrint)
     return EXIT_SUCCESS;
 }
 
+static int GetChainParams(const std::vector<std::string>& args, std::string& strPrint)
+{
+    if (!args.empty()) {
+        strPrint = "getchainparams does not take arguments";
+        return EXIT_FAILURE;
+    }
+
+    const auto& params = Params();
+    const auto& consensus = params.GetConsensus();
+
+    UniValue result{UniValue::VOBJ};
+    result.pushKV("chain", params.GetChainTypeString());
+    result.pushKV("test_chain", params.IsTestChain());
+    result.pushKV("genesis", consensus.hashGenesisBlock.GetHex());
+    result.pushKV("subsidy_halving_interval", consensus.nSubsidyHalvingInterval);
+
+    if (consensus.signet_blocks) {
+        UniValue signet{UniValue::VOBJ};
+        signet.pushKV("challenge", HexStr(consensus.signet_challenge));
+        result.pushKV("signet", signet);
+    }
+
+    {
+        UniValue pow{UniValue::VOBJ};
+        pow.pushKV("limit", consensus.powLimit.ToString());
+        if (!consensus.fPowNoRetargeting) {
+            pow.pushKV("target_spacing", TicksSeconds(consensus.PowTargetSpacing()));
+            pow.pushKV("difficulty_retarget_interval", consensus.DifficultyAdjustmentInterval());
+            std::string mindiff_blocks = (consensus.fPowAllowMinDifficultyBlocks ?
+                  (consensus.enforce_BIP94 ? "bip94" : "yes") : "no");
+            pow.pushKV("mindiff_blocks", mindiff_blocks);
+        }
+        result.pushKV("pow", pow);
+    }
+
+    {
+        UniValue net{UniValue::VOBJ};
+        net.pushKV("default_port", params.GetDefaultPort());
+        net.pushKV("magic", HexStr(params.MessageStart()));
+        UniValue dns{UniValue::VARR};
+        for (const auto& seed : params.DNSSeeds()) {
+            dns.push_back(seed);
+        }
+        net.pushKV("dns_seeds", dns);
+        result.pushKV("net", net);
+    }
+
+    {
+        UniValue addr{UniValue::VOBJ};
+        addr.pushKV("bech32_hrp", params.Bech32HRP());
+        result.pushKV("addresses", addr);
+    }
+
+    strPrint = result.write(/*prettyIndent=*/2);
+    return EXIT_SUCCESS;
+}
+
 MAIN_FUNCTION
 {
     ArgsManager& args = gArgs;
     SetupEnvironment();
+    SHA256AutoDetect();
 
     try {
         int ret = AppInitUtil(args, argc, argv);
@@ -178,6 +240,8 @@ MAIN_FUNCTION
     try {
         if (cmd->command == "grind") {
             ret = Grind(cmd->args, strPrint);
+        } else if (cmd->command == "getchainparams") {
+            ret = GetChainParams(cmd->args, strPrint);
         } else {
             assert(false); // unknown command should be caught earlier
         }
