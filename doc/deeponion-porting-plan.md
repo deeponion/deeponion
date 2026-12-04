@@ -100,8 +100,16 @@ Notes:
 - The mainnet magic is printable ASCII. Bitcoin picks non-ASCII bytes so the magic is unlikely to
   appear in other data when a node looks for message boundaries. ASCII magic works but is slightly
   more likely to show up in other data. Kept as chosen.
-- Signet needs a DeepOnion default signet challenge (the signer's key), and someone has to run the
-  signet block signer.
+- Signet: the code is kept, but there is no DeepOnion default signet (decided). The project runs no
+  signer and publishes no signet seeds. Anyone can start a private signet with
+  `-signetchallenge=<script>`.
+  - Bitcoin falls back to its own default signet challenge and seeds when `-signetchallenge` is not
+    given. Remove that default, so that `-signet` without `-signetchallenge` fails at startup with a
+    clear error.
+  - Signet's block-signature check (`CheckSignetBlockSolution`, in the coinbase) must work together
+    with PoS blocks (coinstake and block signature). That is part of Phase 3, and
+    `feature_signet.py` must keep passing.
+  - The column above gives the parameters every custom signet uses.
 - Each network needs a newly mined genesis block (Phase 1).
 
 ### Still open
@@ -329,7 +337,8 @@ tests.
   the data dir (`DOnion`), the config file (`DOnion.conf`), the client name and the ticker (ONION2).
 - Chain params for mainnet, testnet3, testnet4, signet and regtest from the network identity table
   (section 2): message start, ports, base58 prefixes, bech32 HRP, a newly mined genesis for each
-  network, the default signet challenge. Seeds are empty until the networks are live.
+  network (signet's genesis is shared by every custom signet). Remove Bitcoin's default signet
+  challenge and seeds. Seeds are empty until the networks are live.
 - Remove all fork points (section 3), so every rule applies from the first block. Add the PoS
   `Consensus::Params` fields.
 
@@ -345,6 +354,7 @@ tests.
 - PoS kernel per section 4 (amount weighting, modifier v2, timestamp mask), future-time limit,
   maximum reorg depth.
 - Headers sync, chainwork and Fake Stake defences for PoS headers (section 4, item 4).
+- Signet block-solution check working with PoS blocks (custom signets only).
 - Exit check: a regtest network of several nodes mines PoW blocks, then stakes PoS blocks, and
   all nodes agree. Reorgs across PoW/PoS blocks are handled.
 
