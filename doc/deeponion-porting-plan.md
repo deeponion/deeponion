@@ -56,9 +56,8 @@ Each item has a recommendation. All of them are the project's call.
 3. **PoW hash: X13 or SHA256d.** X13 keeps DeepOnion's identity and its separation from Bitcoin
    ASICs. SHA256d keeps upstream code untouched. If PoW only bootstraps the chain before switching
    to pure PoS (common for PoS coins), SHA256d is simpler.
-4. **PoW phase length and reward schedule.** Master: 8 ONION per PoW block, halving every 131,400 PoW
-   blocks, coin-age PoS reward 10% / 5% / 1%. For a new chain, set the premine, the PoW cutoff
-   height (or none) and the PoS reward model (coin-age percentage vs. a fixed per-block reward).
+4. **PoW phase length and reward schedule.** Decided: total supply is capped at 25M, as on master.
+   See section 4, item 10. Still open: how the initial coins are distributed (item 8).
 5. **Soft forks: all active from the first block.** Required. See section 3 for the full list of
    fork points to remove.
 6. **Segwit and the coinstake.** With the coinstake at `vtx[1]`, the witness commitment and merkle
@@ -152,14 +151,62 @@ Each item has a recommendation; together they would form the DeepOnion 2 consens
    wallet. Implement it as a taproot script path, or as a dedicated output type with a consensus
    rule enforcing "coinstake pays back to the same script". Adding it at genesis avoids a later
    soft fork, and it is the biggest security improvement for stakers.
-10. **Predictable reward model.** Prefer a fixed per-block PoS reward, or a fixed yearly
-    inflation rate, over a coin-age percentage. Transaction fees go to the staker. Note
-    `MAX_MONEY`: it is a consensus sanity bound (Bitcoin 32: 21M, master: 25M) that every amount
-    must stay below. With ongoing PoS inflation, either cap total supply in the reward schedule or
-    set `MAX_MONEY` far above any supply the schedule can reach.
-11. **Coinstake rules.** Minimum stake amount, coinstake maturity (master: coinbase maturity 40),
-    and whether one coinstake may combine or split inputs. Splitting and combining are wallet
-    policy, not consensus, and the wallet should default to sensible split/combine thresholds.
+10. **Reward model: total supply capped at 25M (decided).** `MAX_MONEY` = 25,000,000 ONION, as on
+    master (`master:src/amount.h`), and the reward schedule is built so total supply can never
+    exceed it:
+    - `D` = everything created before PoS rewards start: genesis/snapshot distribution plus all PoW
+      bootstrap rewards. Fixed by the item 8 decision.
+    - PoS block reward `R0`, halved every `H` blocks: `R0 = (25M - D) / (2 * H)`, rounded down to the
+      satoshi. Halving is an integer right shift, so the reward series sums to just under `25M - D`.
+      Total supply approaches 25M and ends a fraction of a coin below it.
+    - Recommended `H` = 4 years of 60 s blocks = 2,102,400 blocks (master's `YEARLY_POS_BLOCK_COUNT` x 4).
+    - Fees go to the staker. On master they are burned: a PoS block's coinbase must pay 0, and the
+      coinstake may claim only the coin-age reward. Paying fees to the staker creates no new coins.
+    - Consensus: the coinstake may claim at most `reward(height) + fees`. Amount, not coin age.
+    - A unit test (like Bitcoin's `subsidy_limit_test`) sums the reward for every height plus `D` and
+      asserts it stays at or below `MAX_MONEY`.
+    - Trade-off of a hard cap: once rewards have halved away, stakers earn only fees. A 4-year
+      halving keeps meaningful rewards for well over a decade.
+
+    Example values (H = 2,102,400):
+
+    | D (initial distribution) | R0 per PoS block | Year-1 PoS issuance vs D |
+    |---|---|---|
+    | 0 | 5.94558599 ONION | n/a |
+    | 5M | 4.75646879 ONION | 50% |
+    | 10M | 3.56735159 ONION | 18.7% |
+    | 18M (master's height-1 swap amount) | 1.66476407 ONION | 4.9% |
+11. **Coinstake rules.** Master's rules are listed below for reference. Proposed changes for
+    DeepOnion 2:
+    - Consensus: the coinstake must pay back to the kernel's own script (which enables cold
+      staking, item 9).
+    - Consensus: a minimum stake amount (e.g. 1 ONION), to limit dust kernels.
+    - Consensus: fees go to the staker (item 10).
+    - Consensus: replace the time-based minimum age with a minimum depth in blocks (no tx `nTime`).
+    - Wallet: keep master's split/combine and reserve-balance behaviour, retuned for amount-weighting.
+
+    Master's coinstake rules (`master:src/primitives/transaction.h`, `src/validation.cpp`,
+    `src/pos.cpp`, `src/coins.cpp`, `src/wallet/wallet.cpp`):
+
+    | Rule | Master | Where |
+    |---|---|---|
+    | Definition | At least 1 input, first input not null, at least 2 outputs, `vout[0]` empty (marker) | `CTransaction::IsCoinStake` |
+    | Position | PoS block: `vtx[1]` is the coinstake, no other coinstake in the block | `CheckBlock` |
+    | Coinbase in PoS block | Every coinbase output value must be 0 | `CheckBlock` |
+    | Mempool | A coinstake is never accepted as a loose transaction | `AcceptToMemoryPool` |
+    | Timestamp | coinstake `nTime` == block time, and >= the kernel input's tx `nTime` | `CheckBlock`, `CheckStakeKernelHash` |
+    | Kernel | Only input 0 is the kernel, checked against `nBits` weighted by coin-days (`GetWeight`: age minus `nStakeMinAge`, capped at `nStakeMaxAge` 30 d) | `CheckStakeKernelHash` |
+    | Minimum age | Kernel's block time + `nStakeMinAge` (1 day) <= coinstake time | `CheckStakeKernelHash` |
+    | Kernel depth | Kernel input at least `nCoinbaseMaturity` (40) blocks deep | `CheckProofOfStake` |
+    | Reward | Coinstake outputs - inputs <= `GetProofOfStakeReward(coin age)`; fees are not included (burned) | `ConnectBlock` |
+    | Output maturity | Coinstake outputs are flagged like coinbase: spendable after 40 blocks | `AddCoins` (`coins.cpp`) |
+    | Block signature | `vtx[1]->vout[1]` must be P2PK; its key signs the block hash (`vchBlockSig`) | `CheckBlockSignature` |
+    | Pays back to same script | Not enforced by consensus (wallet behaviour only) | n/a |
+    | Minimum stake amount | None | n/a |
+    | Wallet: input selection | Coins at least 50 blocks deep (maturity + 10), above the user's `reservebalance` | `CreateCoinStake` |
+    | Wallet: split | Kernel younger than `nStakeSplitAge` (20 days of weight): output split into 2 halves | `CreateCoinStake` |
+    | Wallet: combine | Adds up to 100 extra inputs from the same script while total < `nStakeCombineThreshold` (100 ONION); skips inputs >= 100 ONION | `CreateCoinStake` |
+    | Wallet: size | Coinstake must be under `MAX_BLOCK_SIZE_GEN / 5` | `CreateCoinStake` |
 12. **Block time and latency over Tor.** 60 s PoS blocks over Tor (seconds of latency per hop)
     raise the share of blocks that get orphaned. Measure it on the test network (localnet with
     added latency, then the public testnet) before fixing the target spacing. With 60 s blocks,
@@ -168,15 +215,38 @@ Each item has a recommendation; together they would form the DeepOnion 2 consens
 
 ### Engineering
 
-13. **Keep the diff against upstream small.**
-    - Put the PoS code in its own files (e.g. `src/pos/`), with narrow hooks into
-      `validation.cpp`, `pow.cpp`, `net_processing.cpp` and the wallet.
-    - Leave internal Bitcoin names alone where users never see them.
-
-    This keeps rebasing onto Bitcoin 33 and later practical, so DeepOnion picks up upstream
-    security fixes.
-14. **Regtest for staking.** Give regtest a tiny minimum stake age, the timestamp mask and an easy
-    target, so functional tests and `localnet.sh` can stake within seconds.
+13. **PoS code in its own files with narrow hooks (decided).** Purpose: DeepOnion can keep
+    merging new Bitcoin releases and their security fixes.
+    - New code lives in DeepOnion-only files:
+      - `src/pos/`: kernel, stake modifier, coinstake checks, block signature, reward, PoS params.
+      - `src/wallet/stake.{h,cpp}`: coinstake creation.
+      - `src/node/staker.{h,cpp}`: staking thread.
+      - `src/rpc/staking.cpp`: staking RPCs.
+      - `test/functional/deeponion_*.py`: tests.
+    - Upstream files change only at hook points, each a call into `src/pos/` marked with a
+      `// DeepOnion:` comment, so `git grep "DeepOnion:"` lists every touch point when rebasing.
+      Expected hooks:
+      - `validation.cpp`: `CheckBlock`, `ContextualCheckBlockHeader`, `ConnectBlock`, header acceptance.
+      - `pow.cpp`: difficulty dispatch.
+      - `chain.h`: PoS index fields.
+      - `primitives/block.h`: block signature.
+      - `net_processing.cpp`: PoS header handling.
+      - `kernel/chainparams.cpp`: params.
+      - The wallet's interface.
+    - PoS consensus parameters go in one `Consensus::Params` sub-struct (e.g. `consensus.pos`)
+      rather than spread through `Consensus::Params`.
+    - Internal Bitcoin names (`CBlock`, `bitcoin_node` targets, ...) stay. User-facing names change.
+14. **Fast staking on regtest (decided).** Tests and `localnet.sh` must reach and stake PoS blocks
+    within seconds:
+    - PoW bootstrap ends at a low height (e.g. 100 blocks).
+    - Minimum stake depth of a few blocks, maturity of a few blocks, and minimum stake amount ~0.
+    - An easiest-possible PoS target and a `fPoSNoRetargeting` flag (like regtest's
+      `fPowNoRetargeting`).
+    - Timestamp mask of 1 s.
+    - A regtest-only RPC that stakes one block immediately from a wallet (e.g.
+      `generatestake <n>`), the PoS counterpart of `generatetoaddress`, so tests don't wait on the
+      staking thread.
+    - Max reorg depth and future-time limit settable per test through `-` options.
 
 ## 5. Phases
 
