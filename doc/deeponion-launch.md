@@ -6,8 +6,9 @@ everything up to the launch itself is on this branch (porting plan, Phases 1 to 
 
 ## Before the testnet launch
 
-1. **Wallet staking (Phase 4).** Without wallets that stake, a network stops when the PoW phase
-   ends. The localnet script must show nodes staking and agreeing.
+1. **Wallet staking (Phase 4, done).** `contrib/deeponion/localnet.sh start` stakes a block and
+   checks that every node accepts it. On the testnet, check the staking thread (`-staking`, on by
+   default there) and cold staking between two machines.
 2. **Network parameters (decision).** Review in `src/kernel/chainparams.cpp`:
    - `powLimit` is provisional (`000001ff...`, nBits `0x1e01ffff`): it sets the work of the first
      PoW blocks. A launch with real miners may want it harder.

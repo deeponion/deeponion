@@ -4,6 +4,8 @@
 
 #include <wallet/context.h>
 
+#include <wallet/stake.h> // DeepOnion
+
 namespace wallet {
 WalletContext::WalletContext() = default;
 WalletContext::~WalletContext() = default;

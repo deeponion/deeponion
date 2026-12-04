@@ -4,9 +4,10 @@
 # file COPYING or https://opensource.org/license/mit.
 #
 # Spin up a throwaway local network of nodes on a brand new chain, CPU-mine it
-# from the genesis block, and check that the nodes stay healthy and in sync.
+# from the genesis block, stake a block, and check that the nodes stay healthy
+# and in sync.
 #
-#   contrib/deeponion/localnet.sh start    wipe old data, start nodes, mine, check
+#   contrib/deeponion/localnet.sh start    wipe old data, start nodes, mine, stake, check
 #   contrib/deeponion/localnet.sh status   heights, tips, peers, mempool per node
 #   contrib/deeponion/localnet.sh check    re-run the health checks (exit 1 on failure)
 #   contrib/deeponion/localnet.sh logs [n] tail node n's debug.log (default 0)
@@ -194,6 +195,34 @@ start_miner() {
     disown
 }
 
+# Node 0 stakes a block from its mined coins (generatestake on regtest, the
+# staking thread elsewhere), and every node must accept it as its tip.
+stake_block() {
+    info "node 0 staking a block"
+    local hash="" before n
+    before="$(cli 0 getblockcount)"
+    if [[ "${CHAIN}" == "regtest" ]]; then
+        hash="$(cli 0 generatestake 1 | tr -d '[:space:]"[]')"
+    else
+        cli 0 setstaking true >/dev/null
+        for _ in $(seq 1 "${SYNC_TIMEOUT}"); do
+            if [[ "$(cli 0 getblockcount)" -gt "${before}" ]]; then
+                hash="$(cli 0 getbestblockhash)"
+                break
+            fi
+            sleep 1
+        done
+        cli 0 setstaking false >/dev/null
+    fi
+    [[ -n "${hash}" ]] || die "node 0 did not stake a block (getstakinginfo: $(cli 0 getstakinginfo | tr -d '\n'))"
+    wait_for_sync || die "nodes did not converge on the staked block"
+    for ((n = 0; n < NODES; n++)); do
+        [[ "$(cli "$n" getbestblockhash)" == "${hash}" ]] || die "node $n did not accept staked block ${hash}"
+        cli "$n" getblock "${hash}" | grep -q '"proofofstake": true' || die "block ${hash} is not a PoS block on node $n"
+    done
+    ok "node 0 staked block ${hash} at height $((before + 1)); all nodes accepted it"
+}
+
 cmd_start() {
     check_binaries
     if [[ -d "${BASE_DIR}" ]]; then
@@ -245,6 +274,9 @@ cmd_start() {
         [[ "${confs:-0}" -ge 1 ]] || die "transaction ${txid} not confirmed in node 1's wallet"
         ok "transaction relayed, mined and confirmed on node 1"
     fi
+
+    stake_block
+
 
     if [[ "${MINE_INTERVAL}" != "0" ]]; then
         start_miner "${miner_addr}"

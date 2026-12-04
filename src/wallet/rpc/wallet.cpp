@@ -1133,10 +1133,23 @@ RPCMethod abandontransaction();
 RPCMethod rescanblockchain();
 RPCMethod abortrescan();
 
+// DeepOnion: staking (wallet/rpc/staking.cpp)
+RPCMethod getstakinginfo();
+RPCMethod setstaking();
+RPCMethod generatestake();
+RPCMethod delegatestakeaddress();
+RPCMethod importstakedelegation();
+
 std::span<const CRPCCommand> GetWalletRPCCommands()
 {
     static const CRPCCommand commands[]{
         {"rawtransactions", &fundrawtransaction},
+        // DeepOnion: staking
+        {"wallet", &getstakinginfo},
+        {"wallet", &setstaking},
+        {"wallet", &delegatestakeaddress},
+        {"wallet", &importstakedelegation},
+        {"hidden", &generatestake},
         {"wallet", &abandontransaction},
         {"wallet", &abortrescan},
         {"wallet", &addhdkey},

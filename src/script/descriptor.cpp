@@ -13,6 +13,7 @@
 #include <key.h>
 #include <key_io.h>
 #include <musig.h>
+#include <pos/coldstake.h> // DeepOnion
 #include <primitives/transaction.h>
 #include <pubkey.h>
 #include <script/interpreter.h>
@@ -1253,6 +1254,32 @@ public:
     }
 };
 
+/** DeepOnion: a parsed stake(P) descriptor, the cold-staking leaf (only inside tr()). */
+class StakeDescriptor final : public DescriptorImpl
+{
+protected:
+    std::vector<CScript> MakeScripts(const std::vector<CPubKey>& keys, std::span<const CScript>, FlatSigningProvider&) const override
+    {
+        return Vector(pos::GetColdStakeLeaf(XOnlyPubKey(keys[0])));
+    }
+public:
+    StakeDescriptor(std::unique_ptr<PubkeyProvider> prov) : DescriptorImpl(Vector(std::move(prov)), "stake") {}
+    bool IsSingleType() const final { return true; }
+
+    std::optional<int64_t> ScriptSize() const override { return pos::COLD_STAKE_LEAF_SIZE; }
+
+    std::optional<int64_t> MaxSatSize(bool) const override { return 1 + 65; }
+
+    std::optional<int64_t> MaxSatisfactionWeight(bool use_max_sig) const override { return *MaxSatSize(use_max_sig); }
+
+    std::optional<int64_t> MaxSatisfactionElems() const override { return 1; }
+
+    std::unique_ptr<DescriptorImpl> Clone() const override
+    {
+        return std::make_unique<StakeDescriptor>(m_pubkey_args.at(0)->Clone());
+    }
+};
+
 /** A parsed pkh(P) descriptor. */
 class PKHDescriptor final : public DescriptorImpl
 {
@@ -2389,6 +2416,18 @@ std::vector<std::unique_ptr<DescriptorImpl>> ParseScript(uint32_t& key_exp_index
         }
         return ret;
     }
+    // DeepOnion: cold-staking leaf.
+    if (ctx == ParseScriptContext::P2TR && Func("stake", expr)) {
+        auto pubkeys = ParsePubkey(key_exp_index, expr, ctx, out, error);
+        if (pubkeys.empty()) {
+            error = strprintf("stake(): %s", error);
+            return {};
+        }
+        for (auto& pubkey : pubkeys) {
+            ret.emplace_back(std::make_unique<StakeDescriptor>(std::move(pubkey)));
+        }
+        return ret;
+    }
     if ((ctx == ParseScriptContext::TOP || ctx == ParseScriptContext::P2SH || ctx == ParseScriptContext::P2WSH) && Func("pkh", expr)) {
         auto pubkeys = ParsePubkey(key_exp_index, expr, ctx, out, error);
         if (pubkeys.empty()) {
@@ -2816,6 +2855,13 @@ std::unique_ptr<DescriptorImpl> InferScript(const CScript& script, ParseScriptCo
     if (ctx == ParseScriptContext::P2TR && script.size() == 34 && script[0] == 32 && script[33] == OP_CHECKSIG) {
         XOnlyPubKey key{std::span{script}.subspan(1, 32)};
         return std::make_unique<PKDescriptor>(InferXOnlyPubkey(key, ctx, provider), true);
+    }
+
+    // DeepOnion: cold-staking leaf.
+    if (ctx == ParseScriptContext::P2TR) {
+        if (auto staker{pos::MatchColdStakeLeaf(script)}) {
+            return std::make_unique<StakeDescriptor>(InferXOnlyPubkey(*staker, ctx, provider));
+        }
     }
 
     if (ctx == ParseScriptContext::P2TR) {

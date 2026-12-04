@@ -38,8 +38,12 @@ void DummyWalletInit::AddWalletOptions(ArgsManager& argsman) const
         "-maxapsfee=<n>",
         "-maxtxfee=<amt>",
         "-mintxfee=<amt>",
+        "-reservebalance=<amt>", // DeepOnion
         "-signer=<cmd>",
         "-spendzeroconfchange",
+        "-stakecombinethreshold=<amt>", // DeepOnion
+        "-staking", // DeepOnion
+        "-stakesplitthreshold=<amt>", // DeepOnion
         "-txconfirmtarget=<n>",
         "-wallet=<path>",
         "-walletbroadcast",

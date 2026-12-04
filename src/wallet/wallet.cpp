@@ -840,7 +840,7 @@ void CWallet::AddToSpends(const COutPoint& outpoint, const Txid& txid)
 
 void CWallet::AddToSpends(const CWalletTx& wtx)
 {
-    if (wtx.IsCoinBase()) // Coinbases don't spend anything!
+    if (wtx.GetTx()->IsCoinBase()) // Coinbases don't spend anything! DeepOnion: coinstakes do.
         return;
 
     for (const CTxIn& txin : wtx.GetTx()->vin)
@@ -3397,6 +3397,9 @@ int CWallet::GetTxBlocksToMaturity(const CWalletTx& wtx) const
         return 0;
     }
     int chain_depth = GetTxDepthInMainChain(wtx);
+    // DeepOnion: a coinstake whose block was disconnected can be conflicted
+    // (its inputs spent elsewhere); it never matures.
+    if (chain_depth < 0 && wtx.GetTx()->IsCoinStake()) return 0;
     assert(chain_depth >= 0); // coinbase tx should not be conflicted
     return std::max(0, (COINBASE_MATURITY+1) - chain_depth);
 }

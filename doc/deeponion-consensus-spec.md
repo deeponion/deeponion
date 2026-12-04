@@ -2,11 +2,9 @@
 
 This is the consensus specification of DeepOnion 2: the rules a node enforces beyond Bitcoin Core
 v32.1. It turns the decisions in `doc/deeponion-porting-plan.md` (section 2, decisions 1 to 8, and
-section 4) into exact rules. Phases 2 to 4 of the plan implement it.
+section 4) into exact rules. Phases 2 to 5 of the plan implement it.
 
-Status of each section:
-- **Implemented**: in the code on this branch, with tests (sections 2 and 3).
-- **Decided**: settled in the porting plan, not implemented yet (section 3.8).
+Every section is implemented on this branch, with tests.
 
 Amounts are in satoshis (1 ONION = 10^8 sat). `H(x)` is SHA256d. `||` is byte concatenation in
 Bitcoin's serialization format (little-endian integers, `uint256` as 32 bytes).
@@ -19,6 +17,7 @@ messages and BIP152 compact blocks follow Bitcoin Core v32.1, with these differe
 - No fork points: every rule applies from the first block (section 3 of the plan; implemented).
 - BIP94 (timewarp) applies on every network (implemented).
 - Transactions have no `nTime` field (decision 1). Times come from block headers.
+- Tapscript has one more opcode, `OP_COINSTAKEVERIFY`, for cold staking (section 3.8).
 
 ## 2. Block format (implemented in Phase 2)
 
@@ -153,7 +152,8 @@ exact rule.
   (`bad-cs-missing`, `bad-cs-position`). Never accepted into the mempool (`coinstake`).
 - Every input spends an output with the kernel input's script (`bad-cs-input-script`), and every
   output after `vout[0]` pays that script (`bad-cs-output-script`), as cold staking requires.
-- The kernel script is P2PK, P2PKH or P2WPKH (`bad-cs-script-type`); Phase 4 adds cold staking.
+- The kernel script is P2PK, P2PKH, P2WPKH or P2TR (`bad-cs-script-type`); a P2TR kernel must
+  be a cold-staking output spent through its cold-staking leaf (section 3.8).
 - Its outputs mature like coinbase outputs (`maturity`, mainnet 100 blocks): the UTXO set flags
   them as coinbase. The empty `vout[0]` is not added to the UTXO set.
 - The coinbase of a PoS block pays 0 in every output (`bad-cb-pos-value`) and carries the witness
@@ -166,8 +166,9 @@ exact rule.
 - `vchBlockSig` is a 65-byte compact recoverable ECDSA signature (as `signmessage`) over the
   block ID. The node recovers the public key from it.
 - The recovered key must be the one `vtx[1].vout[1]` pays to: the key itself for P2PK, its
-  hash for P2PKH and P2WPKH (uncompressed keys only with P2PK and P2PKH). Phase 4 adds the
-  cold-staking output, signed by the staker key. Master accepts only P2PK.
+  hash for P2PKH and P2WPKH (uncompressed keys only with P2PK and P2PKH). For P2TR it is the
+  staker key of the cold-staking leaf that the kernel input (`vtx[1].vin[0]`) spends through
+  (section 3.8), compared as an x-only key. Master accepts only P2PK.
 - A bad signature is `bad-blk-signature` with the result `BLOCK_MUTATED`: the block ID does not
   commit to the signature, so, like a malleated witness, it does not mark the block invalid. A
   peer relaying it in a block message is disconnected; after a compact block the node fetches
@@ -199,11 +200,36 @@ PoW and PoS targets are retargeted separately (`src/pos/difficulty.cpp`).
   (`fPowNoRetargeting`).
 - Regtest: `pos_no_retargeting` keeps the PoS target at its limit (`0x207fffff`).
 
-### 3.8 Cold staking (decided: taproot script path; details in Phase 4)
+### 3.8 Cold staking
 
-The owner spends through the taproot key path. A script leaf holding the staker key may only be
-spent in a coinstake that pays the same output script back. The exact leaf script is specified
-with Phase 4.
+The owner of the coins and the staker hold different keys. The owner can spend the coins at any
+time; the staker can only stake them, and the stake and its reward stay with the owner.
+
+- **`OP_COINSTAKEVERIFY`** (`0xbb`, `OP_SUCCESS187` in Bitcoin), in tapscript only: the script
+  fails (`SCRIPT_ERR_COINSTAKEVERIFY`) unless the spending transaction is a coinstake (section
+  3.4: an empty first output). It takes nothing from the stack. In legacy and witness v0 scripts
+  it is a bad opcode, as before. A coinstake is only valid as the second transaction of a PoS
+  block, so a script passing this opcode is spent in a block that the coinstake rules bind.
+- **Cold-staking output**: a P2TR output whose internal key is the owner's and whose script tree
+  has a tapscript leaf (version `0xc0`, at any depth)
+
+  ```
+  OP_COINSTAKEVERIFY <32-byte x-only staker key> OP_CHECKSIG
+  ```
+
+  Descriptor: `tr(OWNER,stake(STAKER))` (`stake()` is valid only inside `tr()`).
+- **Owner**: spends through the key path, in any transaction. Moving the coins ends the
+  delegation.
+- **Staker**: the leaf is only valid in a coinstake, and the coinstake rules (3.4) make every
+  input spend the kernel's script and every output pay it back, so the staker cannot move the
+  coins. It signs the leaf (Schnorr) and the block (3.5) with the staker key.
+- A P2TR kernel spent through its key path, or through another leaf, cannot sign a block
+  (`bad-blk-signature`): a P2TR output can be staked only through a cold-staking leaf. An
+  owner who stakes their own coins uses a P2PK, P2PKH or P2WPKH output, or delegates to a key of
+  their own.
+- What a staker can still do: lock the owner's coins for the coinstake maturity (100 blocks) each
+  time it stakes them, split or combine them (always at the owner's script) and choose the
+  block's transactions. It gets no reward; that is between owner and staker.
 
 ### 3.9 Reorgs, headers and Fake Stake defences
 

@@ -411,6 +411,13 @@ struct CMutableTransaction
      */
     Txid GetHash() const;
 
+    /** DeepOnion: as CTransaction::IsCoinStake(). */
+    bool IsCoinStake() const
+    {
+        return !vin.empty() && !vin[0].prevout.IsNull() && vout.size() >= 2 &&
+               vout[0].nValue == 0 && vout[0].scriptPubKey.empty();
+    }
+
     bool HasWitness() const
     {
         for (size_t i = 0; i < vin.size(); i++) {

@@ -295,6 +295,12 @@ public:
          return false;
     }
 
+    /** DeepOnion: whether the spending transaction is a coinstake (OP_COINSTAKEVERIFY). */
+    virtual bool CheckCoinStake() const
+    {
+         return false;
+    }
+
     virtual ~BaseSignatureChecker() = default;
 };
 
@@ -332,6 +338,7 @@ public:
     bool CheckSchnorrSignature(std::span<const unsigned char> sig, std::span<const unsigned char> pubkey, SigVersion sigversion, ScriptExecutionData& execdata, ScriptError* serror = nullptr) const override;
     bool CheckLockTime(const CScriptNum& nLockTime) const override;
     bool CheckSequence(const CScriptNum& nSequence) const override;
+    bool CheckCoinStake() const override; // DeepOnion
 };
 
 using TransactionSignatureChecker = GenericTransactionSignatureChecker<CTransaction>;
@@ -362,6 +369,10 @@ public:
     bool CheckSequence(const CScriptNum& nSequence) const override
     {
         return m_checker.CheckSequence(nSequence);
+    }
+    bool CheckCoinStake() const override // DeepOnion
+    {
+        return m_checker.CheckCoinStake();
     }
 };
 

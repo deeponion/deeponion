@@ -5,6 +5,7 @@
 # Wallet functionality used by bitcoind and bitcoin-wallet executables.
 add_library(bitcoin_wallet STATIC EXCLUDE_FROM_ALL
   coincontrol.cpp
+  coldstake.cpp
   coinselection.cpp
   context.cpp
   crypter.cpp
@@ -24,11 +25,13 @@ add_library(bitcoin_wallet STATIC EXCLUDE_FROM_ALL
   rpc/encrypt.cpp
   rpc/signmessage.cpp
   rpc/spend.cpp
+  rpc/staking.cpp
   rpc/transactions.cpp
   rpc/util.cpp
   rpc/wallet.cpp
   scriptpubkeyman.cpp
   spend.cpp
+  stake.cpp
   sqlite.cpp
   transaction.cpp
   wallet.cpp

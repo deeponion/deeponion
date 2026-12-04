@@ -9,6 +9,7 @@
 #include <consensus/consensus.h>
 #include <consensus/params.h>
 #include <consensus/validation.h>
+#include <pos/coldstake.h>
 #include <pos/kernel.h>
 #include <primitives/block.h>
 #include <primitives/transaction.h>
@@ -52,7 +53,8 @@ bool IsStakeScript(const CScript& script)
 {
     std::vector<std::vector<unsigned char>> solutions;
     const TxoutType type{Solver(script, solutions)};
-    return type == TxoutType::PUBKEY || type == TxoutType::PUBKEYHASH || type == TxoutType::WITNESS_V0_KEYHASH;
+    return type == TxoutType::PUBKEY || type == TxoutType::PUBKEYHASH || type == TxoutType::WITNESS_V0_KEYHASH ||
+           type == TxoutType::WITNESS_V1_TAPROOT;
 }
 
 bool CheckBlockSignature(const CBlock& block)
@@ -70,6 +72,14 @@ bool CheckBlockSignature(const CBlock& block)
     case TxoutType::PUBKEYHASH:
     case TxoutType::WITNESS_V0_KEYHASH:
         return signer.GetID() == CKeyID{uint160{solutions[0]}};
+    case TxoutType::WITNESS_V1_TAPROOT: {
+        // Cold staking: the kernel input spends through a cold-staking leaf,
+        // and the staker key in that leaf signs. The coinstake rules check
+        // that the kernel's script is this output's script, and script
+        // validation that the leaf belongs to it.
+        const auto staker{GetColdStakeKey(block.vtx[1]->vin[0].scriptWitness.stack)};
+        return staker && XOnlyPubKey{signer} == *staker;
+    }
     default:
         return false;
     }

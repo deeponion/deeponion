@@ -26,7 +26,9 @@ namespace pos {
 bool CheckBlock(const CBlock& block, BlockValidationState& state, bool check_signature);
 
 /** Block signature: a 65-byte compact signature of the block hash by the key
- *  the coinstake's first output pays to (P2PK, P2PKH or P2WPKH). */
+ *  the coinstake's first output pays to (P2PK, P2PKH or P2WPKH), or for a
+ *  P2TR output (cold staking) by the staker key of the cold-staking leaf the
+ *  kernel input spends through. */
 bool CheckBlockSignature(const CBlock& block);
 
 /** Whether script is one a PoS block can be signed for. */

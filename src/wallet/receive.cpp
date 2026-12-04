@@ -6,6 +6,7 @@
 #include <consensus/consensus.h>
 #include <util/check.h>
 #include <wallet/receive.h>
+#include <wallet/coldstake.h> // DeepOnion
 #include <wallet/transaction.h>
 #include <wallet/wallet.h>
 
@@ -276,6 +277,8 @@ Balance GetBalance(const CWallet& wallet, const int min_depth, bool avoid_reuse,
                 } else if (!is_trusted && wtx.InMempool()) {
                     bucket = &ret.m_mine_untrusted_pending;
                 }
+                // DeepOnion: coins delegated to this wallet for staking are not its own.
+                if (bucket && IsStakeOnly(wallet, txo.GetTxOut().scriptPubKey)) bucket = nullptr;
                 if (bucket) {
                     // Get the amounts for mine
                     CAmount credit_mine = txo.GetTxOut().nValue;

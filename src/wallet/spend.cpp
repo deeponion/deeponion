@@ -27,6 +27,7 @@
 #include <wallet/fees.h>
 #include <wallet/receive.h>
 #include <wallet/spend.h>
+#include <wallet/coldstake.h> // DeepOnion
 #include <wallet/transaction.h>
 #include <wallet/wallet.h>
 
@@ -435,6 +436,10 @@ CoinsResult AvailableCoins(const CWallet& wallet,
             continue;
 
         if (wallet.IsSpent(outpoint))
+            continue;
+
+        // DeepOnion: coins delegated to this wallet for staking are not its to spend.
+        if (!params.include_stake_only && IsStakeOnly(wallet, output.scriptPubKey))
             continue;
 
         if (!allow_used_addresses && wallet.IsSpentKey(output.scriptPubKey)) {

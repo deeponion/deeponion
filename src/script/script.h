@@ -210,6 +210,11 @@ enum opcodetype
     // Opcode added by BIP 342 (Tapscript)
     OP_CHECKSIGADD = 0xba,
 
+    // DeepOnion: tapscript only (OP_SUCCESS187 in Bitcoin). Fails unless the
+    // spending transaction is a coinstake; cold staking uses it
+    // (doc/deeponion-consensus-spec.md, section 3.8).
+    OP_COINSTAKEVERIFY = 0xbb,
+
     OP_INVALIDOPCODE = 0xff,
 };
 

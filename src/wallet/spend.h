@@ -87,6 +87,9 @@ struct CoinFilterParams {
     // When true, filter unconfirmed coins by whether their
     // version's TRUCness matches what is set by CCoinControl.
     bool check_version_trucness{true};
+    // DeepOnion: include coins the wallet can stake but not spend (cold
+    // staking, wallet/stake.h); only the staker wants them.
+    bool include_stake_only{false};
 };
 
 /**

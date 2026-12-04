@@ -21,6 +21,7 @@ class Wallet;
 
 namespace wallet {
 class CWallet;
+class Staker;
 using LoadWalletFn = std::function<void(std::unique_ptr<interfaces::Wallet> wallet)>;
 
 //! WalletContext struct containing references to state shared between CWallet
@@ -42,6 +43,8 @@ struct WalletContext {
     Mutex wallets_mutex;
     std::vector<std::shared_ptr<CWallet>> wallets GUARDED_BY(wallets_mutex);
     std::list<LoadWalletFn> wallet_load_fns GUARDED_BY(wallets_mutex);
+    //! DeepOnion: the staking thread (wallet/stake.h), running while wallets are loaded.
+    std::unique_ptr<Staker> staker;
 
     //! Declare default constructor and destructor that are not inline, so code
     //! instantiating the WalletContext struct doesn't need to #include class

@@ -42,6 +42,7 @@
 #include <node/mini_miner.h>
 #include <node/mining_args.h>
 #include <node/mining_types.h>
+#include <node/staker.h>
 #include <node/transaction.h>
 #include <node/types.h>
 #include <node/warnings.h>
@@ -868,6 +869,20 @@ public:
     {
         LOCK(::cs_main);
         return bool{chainman().CurrentChainstate().m_from_snapshot_blockhash};
+    }
+
+    // DeepOnion: staking.
+    std::optional<StakeContext> getStakeContext() override { return GetStakeContext(m_node); }
+    std::optional<StakeBlockTemplate> createStakeBlockTemplate(const uint256& prev_hash) override
+    {
+        return CreateStakeBlockTemplate(m_node, prev_hash);
+    }
+    bool submitStakeBlock(const CBlock& block, std::string& reason) override
+    {
+        std::string debug;
+        const bool accepted{SubmitBlock(chainman(), std::make_shared<const CBlock>(block), reason, debug)};
+        if (!debug.empty()) reason += " (" + debug + ")";
+        return accepted;
     }
 
     NodeContext* context() override { return &m_node; }

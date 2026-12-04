@@ -12,6 +12,7 @@
 #include <key.h>
 #include <musig.h>
 #include <policy/policy.h>
+#include <pos/coldstake.h> // DeepOnion
 #include <prevector.h>
 #include <primitives/transaction.h>
 #include <script/keyorigin.h>
@@ -549,6 +550,14 @@ static bool SignTaprootScript(const SigningProvider& provider, const BaseSignatu
 
     uint256 leaf_hash = ComputeTapleafHash(leaf_version, script_bytes);
     CScript script = CScript(script_bytes.begin(), script_bytes.end());
+
+    // DeepOnion: the cold-staking leaf is not miniscript; its witness is one signature.
+    if (const auto staker{pos::MatchColdStakeLeaf(script_bytes)}) {
+        std::vector<unsigned char> sig;
+        if (!CreateTaprootScriptSig(creator, sigdata, provider, sig, *staker, leaf_hash, SigVersion::TAPSCRIPT)) return false;
+        result = {std::move(sig)};
+        return true;
+    }
 
     TapSatisfier ms_satisfier{provider, sigdata, creator, script, leaf_hash};
     const auto ms = miniscript::FromScript(script, ms_satisfier);

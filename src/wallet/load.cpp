@@ -14,6 +14,7 @@
 #include <util/translation.h>
 #include <wallet/context.h>
 #include <wallet/spend.h>
+#include <wallet/stake.h> // DeepOnion
 #include <wallet/wallet.h>
 #include <wallet/walletdb.h>
 
@@ -171,10 +172,16 @@ void StartWallets(WalletContext& context)
     }
 
     context.scheduler->scheduleEvery([&context] { MaybeResendWalletTxs(context); }, 1min);
+
+    // DeepOnion: the staking thread.
+    if (!context.staker) context.staker = std::make_unique<Staker>(context);
+    context.staker->Start();
 }
 
 void UnloadWallets(WalletContext& context)
 {
+    // DeepOnion: stop staking before the wallets go away.
+    if (context.staker) context.staker->Stop();
     auto wallets = GetWallets(context);
     while (!wallets.empty()) {
         auto wallet = wallets.back();

@@ -335,7 +335,8 @@ BOOST_AUTO_TEST_CASE(coinstake_shape)
     BOOST_CHECK(pos::IsStakeScript(GetScriptForRawPubKey(GenerateRandomKey().GetPubKey())));
     BOOST_CHECK(pos::IsStakeScript(GetScriptForDestination(PKHash{GenerateRandomKey().GetPubKey()})));
     BOOST_CHECK(pos::IsStakeScript(GetScriptForDestination(WitnessV0KeyHash{GenerateRandomKey().GetPubKey()})));
-    BOOST_CHECK(!pos::IsStakeScript(GetScriptForDestination(WitnessV1Taproot{XOnlyPubKey{GenerateRandomKey().GetPubKey()}})));
+    // DeepOnion: P2TR for cold staking; the block signature then needs a cold-staking leaf.
+    BOOST_CHECK(pos::IsStakeScript(GetScriptForDestination(WitnessV1Taproot{XOnlyPubKey{GenerateRandomKey().GetPubKey()}})));
     BOOST_CHECK(!pos::IsStakeScript(GetScriptForDestination(ScriptHash{script})));
     BOOST_CHECK(!pos::IsStakeScript(script));
 }

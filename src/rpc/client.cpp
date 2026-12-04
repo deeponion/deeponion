@@ -63,6 +63,10 @@ static const CRPCConvertParam vRPCConvertParams[] =
     { "mockscheduler", 0, "delta_time" },
     { "utxoupdatepsbt", 0, "psbt", ParamFormat::STRING },
     { "utxoupdatepsbt", 1, "descriptors" },
+    // DeepOnion: staking RPCs (wallet/rpc/staking.cpp)
+    { "generatestake", 0, "nblocks" },
+    { "setstaking", 0, "enabled" },
+    { "importstakedelegation", 1, "rescan" },
     { "generatetoaddress", 0, "nblocks" },
     { "generatetoaddress", 2, "maxtries" },
     { "generatetodescriptor", 0, "num_blocks" },

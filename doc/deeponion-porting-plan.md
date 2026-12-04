@@ -437,7 +437,7 @@ tests.
     presync and `mining_mainnet` (all done there). Assumeutxo snapshots would need the stake
     modifier (open; see `doc/deeponion-launch.md`).
 
-### Phase 4: wallet and staking
+### Phase 4: wallet and staking (done; the public testnet is part of the launch)
 - Cold staking (section 4, item 9): output type or taproot script path, wallet support for staker
   and owner roles.
 - Coinstake creation on descriptor wallets (no legacy or BDB code; nothing to migrate), stake
@@ -446,7 +446,40 @@ tests.
 - Extend `contrib/deeponion/localnet.sh` so it checks that a node stakes a PoS block and that all nodes accept it.
 - Exit check: wallets stake on regtest and on a public testnet.
 
-### Phase 5: networking and launch (code done; launch waits for Phase 4)
+- Done notes:
+  - Cold staking is consensus spec 3.8: a taproot leaf `OP_COINSTAKEVERIFY <staker> OP_CHECKSIG`
+    (`0xbb`, `OP_SUCCESS187` in Bitcoin, tapscript only; it fails outside a coinstake), with the
+    owner's key as the internal key. Descriptor `tr(OWNER,stake(STAKER))`. A P2TR kernel signs its
+    block with the staker key its leaf reveals. Code: `src/pos/coldstake.h`, hooks in
+    `script/interpreter.cpp` (`BaseSignatureChecker::CheckCoinStake`), `script/script.cpp`,
+    `script/descriptor.cpp` (`stake()`), `script/sign.cpp` (signing the leaf) and
+    `pos/stake.cpp`.
+  - The node side of staking is `src/node/staker.cpp`, reached through `interfaces::Chain`
+    (`getStakeContext`, `createStakeBlockTemplate`, `submitStakeBlock`); a PoS template is the
+    block assembler's with a coinbase that pays nothing. `pos::FinishStakeBlock` inserts the
+    coinstake and recomputes the commitments.
+  - The wallet side is `src/wallet/stake.cpp`: a staking thread (`-staking`, default on except on
+    regtest; `setstaking`) looks for a kernel every 0.5 s, once per tip and timestamp, in each
+    unlocked wallet. The coinstake pays the kernel's script back; it adds coins of the same
+    script below `-stakecombinethreshold` (100) and splits in two above twice
+    `-stakesplitthreshold` (1,000). `-reservebalance` keeps coins out of staking. Kernel coins must
+    be at the minimum stake depth from the block being staked.
+  - The wallet treats coinstakes like coinbases (`CWalletTx::IsCoinBase`): they mature after 100
+    blocks and are abandoned, freeing their inputs, when their block is disconnected.
+  - Cold staking in the wallet (`src/wallet/coldstake.cpp`): the owner creates an address with
+    `delegatestakeaddress <staker key>` (owner key from the wallet's HD chain); the staker imports
+    the returned descriptor with `importstakedelegation`, which adds it with the staker's private
+    key. Coins the wallet can stake but not spend are left out of its balance and coin selection
+    (`IsStakeOnly`). An owner stakes their own coins from P2PK/P2PKH/P2WPKH outputs, or by
+    delegating to a key of their own.
+  - RPCs: `getstakinginfo`, `setstaking`, `delegatestakeaddress`, `importstakedelegation` and,
+    on regtest, `generatestake` (stakes at the first timestamps whose kernels meet the target).
+  - Not done: staking from a locked wallet (master's "staking only" unlock), a GUI (Phase 6) and
+    the public testnet, which is part of the launch (`doc/deeponion-launch.md`).
+  - New tests: `src/test/deeponion_coldstake_tests.cpp`, `test/functional/deeponion_staking.py`;
+    `localnet.sh start` now stakes a block and checks that every node accepts it.
+
+### Phase 5: networking and launch (code done; the launch is next)
 - Tor stays deferred (decision 7). DNS and onion seeds.
 - PoS header hardening left from Phase 3 (spec 3.9), signet with PoS blocks, `mining_mainnet`.
 - Testnet launch, then mainnet genesis.
@@ -485,8 +518,8 @@ It fails if a node dies, the nodes disagree on the tip, or any `debug.log` conta
 - Settings are environment variables: `BIN_DIR`, `DAEMON`/`CLI` (binary names), `CHAIN`, `NODES`,
   `BASE_PORT`, `MINE_INTERVAL`, `EXTRA_ARGS`.
 - It defaults to `regtest` with the renamed binaries (`DeepOniond`, `DeepOnion-cli`).
-- Run it as a quick smoke test at the end of every phase. From Phase 4 it should also verify that a
-  node stakes a block.
+- Run it as a quick smoke test at the end of every phase. It also stakes a block from node 0 and
+  checks that every node accepts it.
 
 ## Building and testing this branch (Ubuntu 26.04)
 

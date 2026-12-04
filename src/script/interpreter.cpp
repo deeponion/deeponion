@@ -1112,6 +1112,15 @@ bool EvalScript(std::vector<std::vector<unsigned char> >& stack, const CScript& 
                 }
                 break;
 
+                // DeepOnion: cold staking (doc/deeponion-consensus-spec.md, section 3.8).
+                case OP_COINSTAKEVERIFY:
+                {
+                    // Only in tapscript, where it replaces OP_SUCCESS187.
+                    if (sigversion != SigVersion::TAPSCRIPT) return set_error(serror, SCRIPT_ERR_BAD_OPCODE);
+                    if (!checker.CheckCoinStake()) return set_error(serror, SCRIPT_ERR_COINSTAKEVERIFY);
+                }
+                break;
+
                 case OP_CHECKMULTISIG:
                 case OP_CHECKMULTISIGVERIFY:
                 {
@@ -1836,6 +1845,14 @@ bool GenericTransactionSignatureChecker<T>::CheckSequence(const CScriptNum& nSeq
 }
 
 // explicit instantiation
+// DeepOnion: OP_COINSTAKEVERIFY. A coinstake is valid only as the second
+// transaction of a PoS block, whose outputs must pay the kernel's script back.
+template <class T>
+bool GenericTransactionSignatureChecker<T>::CheckCoinStake() const
+{
+    return txTo->IsCoinStake();
+}
+
 template class GenericTransactionSignatureChecker<CTransaction>;
 template class GenericTransactionSignatureChecker<CMutableTransaction>;
 

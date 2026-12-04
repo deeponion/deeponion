@@ -389,7 +389,10 @@ public:
     bool isConfirmed() const { return state<TxStateConfirmed>(); }
     const Txid& GetHash() const LIFETIMEBOUND { return GetTx()->GetHash(); }
     const Wtxid& GetWitnessHash() const LIFETIMEBOUND { return GetTx()->GetWitnessHash(); }
-    bool IsCoinBase() const { return GetTx()->IsCoinBase(); }
+    // DeepOnion: coinstakes are generated like coinbases: their outputs mature
+    // like a coinbase's, and they are abandoned when their block is
+    // disconnected. Unlike a coinbase, a coinstake spends inputs.
+    bool IsCoinBase() const { return GetTx()->IsCoinBase() || GetTx()->IsCoinStake(); }
 
     const std::map<Wtxid, CTransactionRef>& GetTxs() const { return m_txs; }
 

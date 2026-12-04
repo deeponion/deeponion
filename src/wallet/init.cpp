@@ -19,6 +19,7 @@
 #include <util/moneystr.h>
 #include <util/translation.h>
 #include <wallet/coincontrol.h>
+#include <wallet/stake.h> // DeepOnion
 #include <wallet/wallet.h>
 #include <walletinitinterface.h>
 
@@ -66,7 +67,12 @@ void WalletInit::AddWalletOptions(ArgsManager& argsman) const
 #ifdef ENABLE_EXTERNAL_SIGNER
     argsman.AddArg("-signer=<cmd>", "External signing tool, see doc/external-signer.md", ArgsManager::ALLOW_ANY, OptionsCategory::WALLET);
 #endif
+    // DeepOnion: staking (wallet/stake.h).
+    argsman.AddArg("-reservebalance=<amt>", strprintf("Keep at least this amount (in %s) of the wallet's stakeable coins out of staking (default: %s)", CURRENCY_UNIT, FormatMoney(DEFAULT_RESERVE_BALANCE)), ArgsManager::ALLOW_ANY, OptionsCategory::WALLET);
     argsman.AddArg("-spendzeroconfchange", strprintf("Spend unconfirmed change when sending transactions (default: %u)", DEFAULT_SPEND_ZEROCONF_CHANGE), ArgsManager::ALLOW_ANY, OptionsCategory::WALLET);
+    argsman.AddArg("-stakecombinethreshold=<amt>", strprintf("Add coins of the staked coin's address below this amount (in %s) to a coinstake while its total stays below it (default: %s)", CURRENCY_UNIT, FormatMoney(DEFAULT_STAKE_COMBINE_THRESHOLD)), ArgsManager::ALLOW_ANY, OptionsCategory::WALLET);
+    argsman.AddArg("-staking", strprintf("Stake the wallets' coins (default: %u, except on regtest: 0)", DEFAULT_STAKING), ArgsManager::ALLOW_ANY, OptionsCategory::WALLET);
+    argsman.AddArg("-stakesplitthreshold=<amt>", strprintf("Split a coinstake paying at least twice this amount (in %s) into two outputs, 0 to never split (default: %s)", CURRENCY_UNIT, FormatMoney(DEFAULT_STAKE_SPLIT_THRESHOLD)), ArgsManager::ALLOW_ANY, OptionsCategory::WALLET);
     argsman.AddArg("-txconfirmtarget=<n>", strprintf("Include enough fee so transactions begin confirmation on average within n blocks (default: %u)", DEFAULT_TX_CONFIRM_TARGET), ArgsManager::ALLOW_ANY, OptionsCategory::WALLET);
     argsman.AddArg("-wallet=<path>", "Specify wallet path to load at startup. Can be used multiple times to load multiple wallets. Path is to a directory containing wallet data and log files. If the path is not absolute, it is interpreted relative to <walletdir>. This only loads existing wallets and does not create new ones. For backwards compatibility this also accepts names of existing top-level data files in <walletdir>.", ArgsManager::ALLOW_ANY | ArgsManager::NETWORK_ONLY, OptionsCategory::WALLET);
     argsman.AddArg("-walletbroadcast",  strprintf("Make the wallet broadcast transactions (default: %u)", DEFAULT_WALLETBROADCAST), ArgsManager::ALLOW_ANY, OptionsCategory::WALLET);

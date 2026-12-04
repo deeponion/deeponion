@@ -9,6 +9,7 @@
 #include <common/settings.h>
 #include <consensus/amount.h>
 #include <kernel/chain.h> // IWYU pragma: export
+#include <node/staker.h> // DeepOnion
 #include <primitives/transaction.h>
 #include <util/expected.h>
 #include <util/fees.h>
@@ -388,6 +389,18 @@ public:
     //! returns true even after the snapshot is validated, until the next node
     //! restart.
     virtual bool hasAssumedValidChain() = 0;
+
+    //! DeepOnion: staking (src/node/staker.h). What a staker needs to look
+    //! for a kernel on the active tip.
+    virtual std::optional<node::StakeContext> getStakeContext() = 0;
+
+    //! DeepOnion: a PoS block template on prev_hash, or nothing if the tip
+    //! has moved on.
+    virtual std::optional<node::StakeBlockTemplate> createStakeBlockTemplate(const uint256& prev_hash) = 0;
+
+    //! DeepOnion: submit a staked block. Returns false with a reason if the
+    //! node did not accept it as its new tip.
+    virtual bool submitStakeBlock(const CBlock& block, std::string& reason) = 0;
 
     //! Get internal node context. Useful for testing, but not
     //! accessible across processes.
