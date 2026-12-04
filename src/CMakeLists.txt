@@ -131,6 +131,7 @@ add_library(bitcoin_common STATIC EXCLUDE_FROM_ALL
   outputtype.cpp
   policy/feerate.cpp
   policy/policy.cpp
+  pos/header.cpp
   pow.cpp
   protocol.cpp
   psbt.cpp

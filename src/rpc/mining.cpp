@@ -32,6 +32,7 @@
 #include <node/warnings.h>
 #include <policy/feerate.h>
 #include <policy/policy.h>
+#include <pos/header.h>
 #include <pow.h>
 #include <primitives/block.h>
 #include <primitives/transaction.h>
@@ -170,7 +171,7 @@ static bool GenerateBlock(ChainstateManager& chainman, CBlock&& block, uint64_t&
     block_out.reset();
     block.hashMerkleRoot = BlockMerkleRoot(block);
 
-    while (max_tries > 0 && block.nNonce < std::numeric_limits<uint32_t>::max() && !CheckProofOfWork(block.GetHash(), block.nBits, chainman.GetConsensus()) && !chainman.m_interrupt) {
+    while (max_tries > 0 && block.nNonce < std::numeric_limits<uint32_t>::max() && !CheckProofOfWork(pos::GetPoWHash(block), block.nBits, chainman.GetConsensus()) /* DeepOnion: PoW hash */ && !chainman.m_interrupt) {
         ++block.nNonce;
         --max_tries;
     }

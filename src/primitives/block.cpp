@@ -7,6 +7,7 @@
 
 #include <hash.h>
 #include <tinyformat.h>
+#include <util/strencodings.h>
 
 #include <memory>
 #include <sstream>
@@ -29,5 +30,7 @@ std::string CBlock::ToString() const
     for (const auto& tx : vtx) {
         s << "  " << tx->ToString() << "\n";
     }
+    // DeepOnion: PoS block signature
+    if (IsProofOfStake()) s << "  vchBlockSig=" << HexStr(vchBlockSig) << "\n";
     return s.str();
 }

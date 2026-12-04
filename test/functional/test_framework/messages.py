@@ -36,6 +36,8 @@ from test_framework.util import (
 
 MAX_LOCATOR_SZ = 101
 MAX_BLOCK_WEIGHT = 4000000
+# DeepOnion: nVersion bit marking a proof-of-stake header (primitives/block.h)
+BLOCK_VERSION_POS_BIT = 0x40000000
 MAX_BLOCK_SIGOPS_COST = 80000
 DEFAULT_BLOCK_RESERVED_WEIGHT = 8000
 MINIMUM_BLOCK_RESERVED_WEIGHT = 2000
@@ -756,6 +758,10 @@ class CBlockHeader:
             self.nBits = header.nBits
             self.nNonce = header.nNonce
 
+    # DeepOnion: PoS headers carry BLOCK_VERSION_POS_BIT in nVersion.
+    def is_pos(self):
+        return (self.nVersion & BLOCK_VERSION_POS_BIT) != 0
+
     def set_null(self):
         self.nVersion = 4
         self.hashPrevBlock = 0
@@ -804,15 +810,19 @@ BLOCK_HEADER_SIZE = len(CBlockHeader().serialize())
 assert_equal(BLOCK_HEADER_SIZE, 80)
 
 class CBlock(CBlockHeader):
-    __slots__ = ("vtx",)
+    __slots__ = ("vtx", "vchBlockSig")
 
     def __init__(self, header=None):
         super().__init__(header)
         self.vtx = []
+        self.vchBlockSig = b""  # DeepOnion: PoS block signature
 
     def deserialize(self, f):
         super().deserialize(f)
         self.vtx = deser_vector(f, CTransaction)
+        # DeepOnion: only PoS blocks with transactions carry a signature.
+        if self.is_pos() and self.vtx:
+            self.vchBlockSig = deser_string(f)
 
     def serialize(self, with_witness=True):
         r = b""
@@ -821,6 +831,8 @@ class CBlock(CBlockHeader):
             r += ser_vector(self.vtx, "serialize_with_witness")
         else:
             r += ser_vector(self.vtx, "serialize_without_witness")
+        if self.is_pos() and self.vtx:
+            r += ser_string(self.vchBlockSig)
         return r
 
     # Calculate the merkle root given a vector of transaction hashes
@@ -914,7 +926,7 @@ class PrefilledTransaction:
 # This is what we send on the wire, in a cmpctblock message.
 class P2PHeaderAndShortIDs:
     __slots__ = ("header", "nonce", "prefilled_txn", "prefilled_txn_length",
-                 "shortids", "shortids_length")
+                 "shortids", "shortids_length", "vchBlockSig")
 
     def __init__(self):
         self.header = CBlockHeader()
@@ -923,6 +935,7 @@ class P2PHeaderAndShortIDs:
         self.shortids = []
         self.prefilled_txn_length = 0
         self.prefilled_txn = []
+        self.vchBlockSig = b""  # DeepOnion: PoS block signature
 
     def deserialize(self, f):
         self.header.deserialize(f)
@@ -934,6 +947,8 @@ class P2PHeaderAndShortIDs:
             self.shortids.append(int.from_bytes(f.read(6) + b'\x00\x00', "little"))
         self.prefilled_txn = deser_vector(f, PrefilledTransaction)
         self.prefilled_txn_length = len(self.prefilled_txn)
+        if self.header.is_pos():
+            self.vchBlockSig = deser_string(f)
 
     # When using version 2 compact blocks, we must serialize with_witness.
     def serialize(self, with_witness=False):
@@ -948,6 +963,8 @@ class P2PHeaderAndShortIDs:
             r += ser_vector(self.prefilled_txn, "serialize_with_witness")
         else:
             r += ser_vector(self.prefilled_txn, "serialize_without_witness")
+        if self.header.is_pos():
+            r += ser_string(self.vchBlockSig)
         return r
 
     def __repr__(self):
@@ -971,7 +988,7 @@ def calculate_shortid(k0, k1, tx_hash):
 # This version gets rid of the array lengths, and reinterprets the differential
 # encoding into indices that can be used for lookup.
 class HeaderAndShortIDs:
-    __slots__ = ("header", "nonce", "prefilled_txn", "shortids", "use_witness")
+    __slots__ = ("header", "nonce", "prefilled_txn", "shortids", "use_witness", "vchBlockSig")
 
     def __init__(self, p2pheaders_and_shortids = None):
         self.header = CBlockHeader()
@@ -979,10 +996,12 @@ class HeaderAndShortIDs:
         self.shortids = []
         self.prefilled_txn = []
         self.use_witness = False
+        self.vchBlockSig = b""  # DeepOnion: PoS block signature
 
         if p2pheaders_and_shortids is not None:
             self.header = p2pheaders_and_shortids.header
             self.nonce = p2pheaders_and_shortids.nonce
+            self.vchBlockSig = p2pheaders_and_shortids.vchBlockSig
             self.shortids = p2pheaders_and_shortids.shortids
             last_index = -1
             for x in p2pheaders_and_shortids.prefilled_txn:
@@ -996,6 +1015,7 @@ class HeaderAndShortIDs:
             ret = P2PHeaderAndShortIDs()
         ret.header = self.header
         ret.nonce = self.nonce
+        ret.vchBlockSig = self.vchBlockSig
         ret.shortids_length = len(self.shortids)
         ret.shortids = self.shortids
         ret.prefilled_txn_length = len(self.prefilled_txn)
@@ -1020,6 +1040,7 @@ class HeaderAndShortIDs:
             prefill_list = [0]
         self.header = CBlockHeader(block)
         self.nonce = nonce
+        self.vchBlockSig = block.vchBlockSig
         self.prefilled_txn = [ PrefilledTransaction(i, block.vtx[i]) for i in prefill_list ]
         self.shortids = []
         self.use_witness = use_witness

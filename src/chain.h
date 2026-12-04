@@ -11,6 +11,7 @@
 #include <flatfile.h>
 #include <kernel/cs_main.h>
 #include <primitives/block.h>
+#include <primitives/transaction.h>
 #include <serialize.h>
 #include <sync.h>
 #include <uint256.h>
@@ -143,6 +144,11 @@ public:
     uint32_t nBits{0};
     uint32_t nNonce{0};
 
+    //! DeepOnion: stake modifier after this block (doc/deeponion-consensus-spec.md, section 3.2)
+    uint256 nStakeModifier{};
+    //! DeepOnion: kernel input of a PoS block; null for PoW blocks
+    COutPoint prevoutStake{};
+
     //! (memory only) Sequential id assigned to distinguish order in which blocks are received.
     //! Initialized to SEQ_ID_INIT_FROM_DISK{1} when loading blocks from disk, except for blocks
     //! belonging to the best chain which overwrite it to SEQ_ID_BEST_CHAIN_FROM_DISK{0}.
@@ -194,6 +200,9 @@ public:
         block.nNonce = nNonce;
         return block;
     }
+
+    //! DeepOnion: PoS blocks carry the PoS bit in nVersion
+    bool IsProofOfStake() const { return (nVersion & BLOCK_VERSION_POS_BIT) != 0; }
 
     uint256 GetBlockHash() const
     {
@@ -357,6 +366,10 @@ public:
         READWRITE(obj.nTime);
         READWRITE(obj.nBits);
         READWRITE(obj.nNonce);
+
+        // DeepOnion: PoS index data (doc/deeponion-consensus-spec.md, section 2.5)
+        READWRITE(obj.nStakeModifier);
+        if (obj.IsProofOfStake()) READWRITE(obj.prevoutStake);
     }
 
     uint256 ConstructBlockHash() const

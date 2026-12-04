@@ -374,10 +374,24 @@ tests.
     DeepOnion HRPs while keeping their error positions: repair the error, re-encode, re-apply it.
   - New tests: `src/test/deeponion_chainparams_tests.cpp`, `test/functional/deeponion_identity.py`.
 
-### Phase 2: block format and PoS index data
+### Phase 2: block format and PoS index data (done)
 - Write the DeepOnion 2 consensus spec first: decisions 1 to 8 plus section 4. Phases 2 to 4 implement it.
 - Header PoS marker (decision 2), `vchBlockSig`, PoW hash (decision 3), tx `nTime` or not (decision 1).
 - `CBlockIndex` / `CDiskBlockIndex` PoS fields.
+
+- Done notes:
+  - The spec is `doc/deeponion-consensus-spec.md`. Section 2 (block format) is implemented. Sections
+    3.2 (modifier for PoW blocks), 3.3 (kernel formula), 3.5 (signing key types) and 3.7
+    (difficulty) contain proposals to review before Phase 3.
+  - PoS marker: `nVersion` bit 30 (`BLOCK_VERSION_POS_BIT`), masked out by version bits.
+  - `vchBlockSig` is serialized only for PoS blocks with transactions, so PoW blocks, `headers`
+    messages and Bitcoin's test vectors are unchanged. `cmpctblock` carries it for PoS headers.
+  - Transactions keep Bitcoin's format (decision 1: no `nTime`); nothing to change.
+  - `src/pos/header.{h,cpp}`: `GetPoWHash`, `CheckHeaderProof` (used by header and block checks,
+    headers presync, block index loading and `ReadBlock`) and `VersionBitsVersion`.
+  - Block index: `nStakeModifier` (every block) and `prevoutStake` (PoS blocks). Phase 3 fills them.
+  - Until Phase 3, PoS headers and blocks are rejected (`bad-pos-not-enabled`).
+  - New tests: `src/test/deeponion_block_format_tests.cpp`, `test/functional/deeponion_block_format.py`.
 
 ### Phase 3: consensus
 - Separate PoW/PoS difficulty, rewards (decision 4), coinstake structure checks, block signature,

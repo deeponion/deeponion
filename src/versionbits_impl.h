@@ -6,6 +6,7 @@
 #define BITCOIN_VERSIONBITS_IMPL_H
 
 #include <chain.h>
+#include <pos/header.h>
 #include <sync.h>
 #include <versionbits.h>
 
@@ -78,6 +79,7 @@ public:
 
     bool Condition(int32_t nVersion) const
     {
+        nVersion = pos::VersionBitsVersion(nVersion); // DeepOnion: ignore the PoS bit
         return (((nVersion & VERSIONBITS_TOP_MASK) == VERSIONBITS_TOP_BITS) && (nVersion & Mask()) != 0);
     }
 };

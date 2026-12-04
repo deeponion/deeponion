@@ -21,7 +21,8 @@ CBlockHeaderAndShortTxIDs::CBlockHeaderAndShortTxIDs(const CBlock& block, uint64
     : nonce(nonce),
       shorttxids(block.vtx.size() - 1),
       prefilledtxn(1),
-      header(block)
+      header(block),
+      vchBlockSig(block.vchBlockSig) // DeepOnion: PoS block signature
 {
     FillShortTxIDSelector();
     // TODO: Use our mempool prior to block acceptance to predictively fill more than just the coinbase
@@ -67,6 +68,7 @@ ReadStatus PartiallyDownloadedBlock::InitData(const CBlockHeaderAndShortTxIDs& c
     if (!header.IsNull() || !txn_available.empty()) return READ_STATUS_INVALID;
 
     header = cmpctblock.header;
+    vchBlockSig = cmpctblock.vchBlockSig; // DeepOnion: PoS block signature
     txn_available.resize(cmpctblock.BlockTxCount());
 
     int32_t lastprefilledindex = -1;
@@ -190,6 +192,7 @@ ReadStatus PartiallyDownloadedBlock::FillBlock(CBlock& block, const std::vector<
     if (header.IsNull()) return READ_STATUS_INVALID;
 
     block = header;
+    block.vchBlockSig = vchBlockSig; // DeepOnion: PoS block signature
     block.vtx.resize(txn_available.size());
 
     size_t tx_missing_offset = 0;
@@ -206,6 +209,7 @@ ReadStatus PartiallyDownloadedBlock::FillBlock(CBlock& block, const std::vector<
 
     // Make sure we can't call FillBlock again.
     header.SetNull();
+    vchBlockSig.clear(); // DeepOnion
     txn_available.clear();
 
     if (vtx_missing.size() != tx_missing_offset) {

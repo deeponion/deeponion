@@ -5,6 +5,7 @@
 #include <consensus/params.h>
 #include <deploymentinfo.h>
 #include <kernel/chainparams.h>
+#include <pos/header.h>
 #include <util/check.h>
 #include <versionbits.h>
 #include <versionbits_impl.h>
@@ -322,8 +323,9 @@ public:
 
     bool Condition(const CBlockIndex* pindex) const override
     {
-        return ((pindex->nVersion & VERSIONBITS_TOP_MASK) == VERSIONBITS_TOP_BITS) &&
-               ((pindex->nVersion >> m_bit) & 1) != 0 &&
+        const int32_t version{pos::VersionBitsVersion(pindex->nVersion)}; // DeepOnion: ignore the PoS bit
+        return ((version & VERSIONBITS_TOP_MASK) == VERSIONBITS_TOP_BITS) &&
+               ((version >> m_bit) & 1) != 0 &&
                ((::ComputeBlockVersion(pindex->pprev, m_params, m_caches) >> m_bit) & 1) == 0;
     }
 };

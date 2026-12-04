@@ -314,6 +314,7 @@ BASE_SCRIPTS = [
     'feature_reindex_init.py',
     'feature_cltv.py',
     'deeponion_identity.py',
+    'deeponion_block_format.py',
     'rpc_uptime.py',
     'feature_discover.py',
     'wallet_resendwallettransactions.py',

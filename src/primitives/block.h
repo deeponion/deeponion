@@ -23,6 +23,10 @@
  * in the block is a special one that creates a new coin owned by the creator
  * of the block.
  */
+// DeepOnion: nVersion bit marking a proof-of-stake header. It is outside the
+// BIP9 deployment bits (0-28); version-bits code masks it out.
+inline constexpr int32_t BLOCK_VERSION_POS_BIT = 0x40000000;
+
 class CBlockHeader
 {
 public:
@@ -67,6 +71,9 @@ public:
     {
         return (int64_t)nTime;
     }
+
+    // DeepOnion: PoS headers carry the PoS bit in nVersion.
+    bool IsProofOfStake() const { return (nVersion & BLOCK_VERSION_POS_BIT) != 0; }
 };
 
 
@@ -75,6 +82,8 @@ class CBlock : public CBlockHeader
 public:
     // network and disk
     std::vector<CTransactionRef> vtx;
+    // DeepOnion: PoS block signature by the staking key, over the block hash.
+    std::vector<unsigned char> vchBlockSig;
 
     // Memory-only flags for caching expensive checks
     mutable bool fChecked;                            // CheckBlock()
@@ -95,12 +104,16 @@ public:
     SERIALIZE_METHODS(CBlock, obj)
     {
         READWRITE(AsBase<CBlockHeader>(obj), obj.vtx);
+        // DeepOnion: only PoS blocks carry a signature. A block without
+        // transactions is a header (the headers message), which never does.
+        if (obj.IsProofOfStake() && !obj.vtx.empty()) READWRITE(obj.vchBlockSig);
     }
 
     void SetNull()
     {
         CBlockHeader::SetNull();
         vtx.clear();
+        vchBlockSig.clear();
         fChecked = false;
         m_checked_witness_commitment = false;
         m_checked_merkle_root = false;

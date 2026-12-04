@@ -103,6 +103,8 @@ public:
     static constexpr int SHORTTXIDS_LENGTH = 6;
 
     CBlockHeader header;
+    //! DeepOnion: block signature of a PoS block (doc/deeponion-consensus-spec.md, section 2.3)
+    std::vector<unsigned char> vchBlockSig;
 
     /**
      * Dummy for deserialization
@@ -121,6 +123,7 @@ public:
     SERIALIZE_METHODS(CBlockHeaderAndShortTxIDs, obj)
     {
         READWRITE(obj.header, obj.nonce, Using<VectorFormatter<CustomUintFormatter<SHORTTXIDS_LENGTH>>>(obj.shorttxids), obj.prefilledtxn);
+        if (obj.header.IsProofOfStake()) READWRITE(obj.vchBlockSig); // DeepOnion: PoS block signature
         if (ser_action.ForRead()) {
             if (obj.BlockTxCount() > std::numeric_limits<uint16_t>::max()) {
                 throw std::ios_base::failure("indexes overflowed 16 bits");
@@ -137,6 +140,8 @@ protected:
     const CTxMemPool* pool;
 public:
     CBlockHeader header;
+    //! DeepOnion: block signature of a PoS block, copied into the filled block
+    std::vector<unsigned char> vchBlockSig;
 
     // Can be overridden for testing
     using IsBlockMutatedFn = std::function<bool(const CBlock&, bool)>;
