@@ -132,6 +132,38 @@ libqrencode (optional) can be installed with:
 Once these are installed, they will be found by configure and a DeepOnion-qt executable will be
 built by default.
 
+Build Instructions: Ubuntu 26.04
+--------------------------------
+These steps were checked on Ubuntu 26.04 LTS (GCC 15, Boost 1.90, glibc 2.43, Qt 5.15).
+They build DeepOniond, DeepOnion-cli, DeepOnion-tx and DeepOnion-qt with wallet support.
+
+Install the build tools and required libraries. The `libqt5*5` runtime packages listed above
+no longer exist under those names; `qtbase5-dev` pulls in what is needed:
+
+    sudo apt-get install build-essential libtool autotools-dev automake pkg-config bsdmainutils \
+        python3 curl git libssl-dev libevent-dev libseccomp-dev libcap-dev libboost-all-dev \
+        qtbase5-dev qttools5-dev qttools5-dev-tools libprotobuf-dev protobuf-compiler
+
+Ubuntu no longer packages Berkeley DB 4.8 and the bitcoin PPA does not cover new releases, so
+build it with the bundled script (it downloads the BDB source; use an absolute path):
+
+    git clone --recursive https://github.com/deeponion/deeponion.git
+    cd deeponion
+    ./contrib/install_db4.sh "$(pwd)"
+    export BDB_PREFIX="$(pwd)/db4"
+
+Configure and build. Ubuntu 26.04 ships miniupnpc 2.3, whose API is newer than this code
+supports, so build without UPnP:
+
+    ./autogen.sh
+    ./configure BDB_LIBS="-L${BDB_PREFIX}/lib -ldb_cxx-4.8" BDB_CFLAGS="-I${BDB_PREFIX}/include" \
+        --without-miniupnpc --enable-hardening --disable-tests
+    make -j"$(nproc)"
+
+`libzmq3-dev` and `libqrencode-dev` are available on 26.04 and are picked up automatically
+if installed, but builds with them have not been verified. The tests are known to fail and
+are not built (`--disable-tests`).
+
 Dependency Build Instructions: Fedora
 -------------------------------------
 Build requirements:
