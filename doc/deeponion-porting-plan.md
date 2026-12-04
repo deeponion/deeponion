@@ -65,21 +65,49 @@ Each item has a recommendation. All of them are the project's call.
    PoS block the coinbase (`vtx[0]`) pays 0 and carries only the witness commitment. The coinstake
    (`vtx[1]`) is covered like any other transaction. Port the PoS merkle/commitment fixes from
    `segwit_pos`.
-7. **Tor: embedded or external.** Bitcoin 32 already supports onion networking with an external Tor
+7. **Tor: embedded or external (deferred, see below).** Bitcoin 32 already supports onion networking with an external Tor
    (`-proxy`, `-onlynet=onion`, `-listenonion` with the control port). Embedding Tor, as master does,
    means maintaining a Tor build inside CMake again.
 8. **Extras: dropped (decided).** Stealth addresses, secure messaging and DeepSend are not ported.
    No code from `master:src/stealth.cpp`, `src/smessage.cpp` or `src/rpc/deepsend.cpp` comes across,
    and no related RPCs, P2P messages or GUI pages are added.
 
+### Network identity (decided)
+
+| | Mainnet | Testnet (testnet3) | Testnet4 | Signet | Regtest |
+|---|---|---|---|---|---|
+| Ticker | ONION2 | | | | |
+| Message start (magic) | `4F 4E 49 4F` ("ONIO") | `4F 4E 49 54` ("ONIT") | `4F 4E 49 34` ("ONI4") | derived from the signet challenge, as in Bitcoin | `4F 4E 49 52` ("ONIR") |
+| P2P port | 27776 | 31903 | 21831 | 32189 | 30880 |
+| Onion target port (P2P + 1) | 27777 | 31904 | 21832 | 32190 | 30881 |
+| RPC port | 32027 | 27613 | 25457 | 28459 | 21879 |
+| Bech32 HRP | `on` | `to` | `to` | `to` | `onrt` |
+| Base58 P2PKH prefix | 90 (`0x5a`): addresses start with `d` | 127: `t` | 127: `t` | 127: `t` | 127: `t` |
+| Base58 P2SH prefix | 63: `S` | 125: `s` | 125: `s` | 125: `s` | 125: `s` |
+| WIF secret key prefix | 218 (P2PKH + 128): `Z` (compressed) | 255: `e` | 255: `e` | 255: `e` | 255: `e` |
+| BIP32 extended keys | Bitcoin's `xpub`/`xprv` | `tpub`/`tprv` | `tpub`/`tprv` | `tpub`/`tprv` | `tpub`/`tprv` |
+| Data directory | Linux `~/.DOnion`, Windows `%LOCALAPPDATA%\DOnion`, macOS `~/Library/Application Support/DOnion`. Test networks use subdirectories, as in Bitcoin. | | | | |
+| Config file | `DOnion.conf` | | | | |
+
+Notes:
+- Version byte 90 is the only one for which every 25-byte base58 address starts with `d`. Master's
+  31 gave `D`, so old and new addresses look different.
+- Testnet3, testnet4 and signet share base58 prefixes and HRP, as they do in Bitcoin. The
+  extended-key prefixes are kept as Bitcoin's for compatibility with wallets, hardware wallets and
+  descriptors.
+- Ports were picked at random in 20000-32767. That range avoids the Linux ephemeral range, Bitcoin's
+  ports, master's 17570/18580, Tor's 9050/9051/9150 and `/etc/services` entries.
+- The mainnet magic is printable ASCII. Bitcoin picks non-ASCII bytes so the magic is unlikely to
+  appear in other data when a node looks for message boundaries. ASCII magic works but is slightly
+  more likely to show up in other data. Kept as chosen.
+- Signet needs a DeepOnion default signet challenge (the signer's key), and someone has to run the
+  signet block signer.
+- Each network needs a newly mined genesis block (Phase 1).
+
 ### Still open
 
-- **Network identity (needed for Phase 1).**
-  - Ticker; base58 prefixes and bech32 HRP; message start; P2P/RPC ports; data directory name.
-    All must differ from the current chain (master: HRP `dpn`, PUBKEY prefix 31, port 17570, RPC
-    18580, `.DeepOnion` data directory), so old and new addresses, nodes and data can't be confused.
-  - Whether signet and testnet4 stay.
-- **Tor: embedded or external (decision 7, needed for Phase 5).**
+- **Tor (decision 7): deferred.** No embedded Tor for now. Bitcoin 32's existing support for an
+  external Tor (`-proxy`, `-onlynet=onion`, `-listenonion`) stays as it is. Revisit after Phase 4.
 - **Block time and block weight (section 4, item 12).** To be measured on the test network over Tor
   before mainnet.
 - **Final PoW hash (decision 3).** SHA256d for now; must be final before mainnet genesis.
@@ -298,9 +326,10 @@ tests.
 
 ### Phase 1: identity and chain parameters
 - Rename binaries (`DeepOniond`, `DeepOnion-cli`, `DeepOnion-tx`, `DeepOnion-qt`, `DeepOnion-wallet`),
-  the data dir, the config file and the client name.
-- New main/test/regtest params: message start, ports, base58 prefixes, bech32 HRP, seeds, a newly
-  mined genesis for each network. Decide whether signet and testnet4 stay.
+  the data dir (`DOnion`), the config file (`DOnion.conf`), the client name and the ticker (ONION2).
+- Chain params for mainnet, testnet3, testnet4, signet and regtest from the network identity table
+  (section 2): message start, ports, base58 prefixes, bech32 HRP, a newly mined genesis for each
+  network, the default signet challenge. Seeds are empty until the networks are live.
 - Remove all fork points (section 3), so every rule applies from the first block. Add the PoS
   `Consensus::Params` fields.
 
@@ -329,7 +358,7 @@ tests.
 - Exit check: wallets stake on regtest and on a public testnet.
 
 ### Phase 5: networking and launch
-- Tor decision (decision 7), onion seeds, DNS seeds.
+- Tor stays deferred (decision 7). DNS and onion seeds.
 - Testnet launch, then mainnet genesis.
 
 ### Phase 6: GUI
