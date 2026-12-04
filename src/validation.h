@@ -41,6 +41,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -1019,6 +1020,13 @@ public:
     bool ShouldCheckBlockIndex() const;
     const arith_uint256& MinimumChainWork() const { return *Assert(m_options.minimum_chain_work); }
     const uint256& AssumedValidBlock() const { return *Assert(m_options.assumed_valid_block); }
+
+    //! DeepOnion: the stakes (kernel prevout, block time) of recently stored PoS
+    //! blocks and the block that used each, to drop unrequested blocks that reuse
+    //! a stake (Fake Stake defence, doc/deeponion-consensus-spec.md section 3.9)
+    std::map<std::pair<COutPoint, uint32_t>, uint256> m_stake_seen GUARDED_BY(::cs_main);
+    std::deque<std::pair<COutPoint, uint32_t>> m_stake_seen_order GUARDED_BY(::cs_main);
+    static constexpr size_t MAX_STAKE_SEEN{100'000};
     kernel::Notifications& GetNotifications() const { return m_options.notifications; };
 
     /**
@@ -1307,6 +1315,15 @@ public:
      * @returns   False if the block or header is invalid, or if saving to disk fails (likely a fatal error); true otherwise.
      */
     bool AcceptBlock(const std::shared_ptr<const CBlock>& pblock, BlockValidationState& state, CBlockIndex** ppindex, bool fRequested, const FlatFilePos* dbp, bool* fNewBlock, bool min_pow_checked) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
+
+    /**
+     * DeepOnion: check the kernel of a PoS block on prev before it is stored, when
+     * the answer is certain: prev is the active tip, or the kernel coin is unspent
+     * at the tip and older than the fork point (its value and height are then the
+     * same on prev's chain). Sets kernel_known if it checked; returns false only
+     * for a block whose kernel is invalid.
+     */
+    bool PreCheckProofOfStake(const CBlock& block, const CBlockIndex& prev, bool& kernel_known, BlockValidationState& state) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 
     void ReceivedBlockTransactions(const CBlock& block, CBlockIndex* pindexNew, const FlatFilePos& pos) EXCLUSIVE_LOCKS_REQUIRED(cs_main);
 

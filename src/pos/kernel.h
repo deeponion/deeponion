@@ -11,6 +11,7 @@
 #include <cstdint>
 
 class CBlock;
+class CBlockIndex;
 class COutPoint;
 namespace Consensus {
 struct Params;
@@ -28,6 +29,9 @@ uint256 ComputeKernelHash(const uint256& modifier, const COutPoint& prevout, uin
 
 /** Whether the kernel meets the target: kernel / amount <= target(nBits). */
 bool CheckKernelTarget(const uint256& kernel, CAmount amount, uint32_t nBits, const Consensus::Params& params);
+
+/** Whether the stake modifier after this block is known (set when the block was stored or connected). */
+bool HasStakeModifier(const CBlockIndex& index);
 
 } // namespace pos
 

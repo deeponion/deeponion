@@ -12,17 +12,16 @@ It uses an alternate mainnet chain. See data/README.md for how it was generated.
 Mine one retarget period worth of blocks with a short interval in
 order to maximally raise the difficulty. Verify this using the getmininginfo RPC.
 
+DeepOnion: the chain starts at the DeepOnion mainnet PoW limit (nBits 0x1e01ffff)
+and pays the flat PoW-phase reward; contrib/deeponion/gen_mainnet_alt.py made
+the data (see data/README.md).
 """
 
-from test_framework.test_framework import BitcoinTestFramework, SkipTest
+from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
 )
 from test_framework.blocktools import (
-    DIFF_1_N_BITS,
-    DIFF_1_TARGET,
-    DIFF_4_N_BITS,
-    DIFF_4_TARGET,
     create_coinbase,
     nbits_str,
     target_str
@@ -31,13 +30,55 @@ from test_framework.blocktools import (
 from test_framework.messages import (
     CBlock,
     SEQUENCE_FINAL,
+    uint256_from_compact,
 )
 
+from decimal import Decimal
 import json
 import os
 
 # See data/README.md
 COINBASE_SCRIPT_PUBKEY="76a914eadbac7f36c37e39361168b7aaee3cb24a25312d88ac"
+
+# DeepOnion: mainnet PoW limit, and the target after a period mined 4x too fast.
+LIMIT_N_BITS = 0x1e01ffff
+LIMIT_TARGET = uint256_from_compact(LIMIT_N_BITS)
+LIMIT_4_N_BITS = 0x1d7fffc0
+LIMIT_4_TARGET = LIMIT_TARGET // 4
+assert_equal(uint256_from_compact(LIMIT_4_N_BITS), LIMIT_4_TARGET)
+# Flat reward of the PoW phase (consensus.pos.PowReward()).
+POW_REWARD = 24_801_587_301
+
+
+def get_difficulty(nbits):
+    """As GetDifficulty(): difficulty 1 is nBits 0x1d00ffff."""
+    shift = (nbits >> 24) & 0xff
+    diff = 0x0000ffff / (nbits & 0x00ffffff)
+    while shift < 29:
+        diff *= 256.0
+        shift += 1
+    while shift > 29:
+        diff /= 256.0
+        shift -= 1
+    # The RPC prints doubles with 16 significant digits.
+    return Decimal(f"{diff:.16g}")
+
+
+def build_block(height, prev_hash, timestamp, nonce):
+    """The alternate mainnet block at height (shared with contrib/deeponion/gen_mainnet_alt.py)."""
+    block = CBlock()
+    block.nVersion = 0x20000000
+    block.hashPrevBlock = int(prev_hash, 16)
+    block.nTime = timestamp
+    block.nBits = LIMIT_N_BITS if height < 2016 else LIMIT_4_N_BITS
+    block.nNonce = nonce
+    block.vtx = [create_coinbase(height=height, script_pubkey=bytes.fromhex(COINBASE_SCRIPT_PUBKEY))]
+    block.vtx[0].vout[0].nValue = POW_REWARD
+    # The alternate mainnet chain was mined with non-timelocked coinbase txs.
+    block.vtx[0].nLockTime = 0
+    block.vtx[0].vin[0].nSequence = SEQUENCE_FINAL
+    block.hashMerkleRoot = block.calc_merkle_root()
+    return block
 
 class MiningMainnetTest(BitcoinTestFramework):
 
@@ -45,12 +86,6 @@ class MiningMainnetTest(BitcoinTestFramework):
         self.num_nodes = 1
         self.setup_clean_chain = True
         self.chain = "" # main
-
-    def skip_test_if_missing_module(self):
-        # DeepOnion: data/mainnet_alt.json holds 2016 blocks mined for Bitcoin's
-        # mainnet genesis and PoW limit. Regenerate it (see data/README.md) once
-        # the PoW launch parameters are final (porting plan, Phase 3).
-        raise SkipTest("mainnet_alt.json must be regenerated for the DeepOnion mainnet (Phase 3)")
 
     def add_options(self, parser):
         parser.add_argument(
@@ -61,17 +96,7 @@ class MiningMainnetTest(BitcoinTestFramework):
 
     def mine(self, height, prev_hash, blocks, node):
         self.log.debug(f"height={height}")
-        block = CBlock()
-        block.nVersion = 0x20000000
-        block.hashPrevBlock = int(prev_hash, 16)
-        block.nTime = blocks['timestamps'][height - 1]
-        block.nBits = DIFF_1_N_BITS if height < 2016 else DIFF_4_N_BITS
-        block.nNonce = blocks['nonces'][height - 1]
-        block.vtx = [create_coinbase(height=height, script_pubkey=bytes.fromhex(COINBASE_SCRIPT_PUBKEY), halving_period=210000)]
-        # The alternate mainnet chain was mined with non-timelocked coinbase txs.
-        block.vtx[0].nLockTime = 0
-        block.vtx[0].vin[0].nSequence = SEQUENCE_FINAL
-        block.hashMerkleRoot = block.calc_merkle_root()
+        block = build_block(height, prev_hash, blocks['timestamps'][height - 1], blocks['nonces'][height - 1])
         block_hex = block.serialize(with_witness=False).hex()
         self.log.debug(block_hex)
         assert_equal(node.submitblock(block_hex), None)
@@ -102,14 +127,14 @@ class MiningMainnetTest(BitcoinTestFramework):
 
         self.log.info("Check difficulty adjustment with getmininginfo")
         mining_info = node.getmininginfo()
-        assert_equal(mining_info['difficulty'], 1)
-        assert_equal(mining_info['bits'], nbits_str(DIFF_1_N_BITS))
-        assert_equal(mining_info['target'], target_str(DIFF_1_TARGET))
+        assert_equal(mining_info['difficulty'], get_difficulty(LIMIT_N_BITS))
+        assert_equal(mining_info['bits'], nbits_str(LIMIT_N_BITS))
+        assert_equal(mining_info['target'], target_str(LIMIT_TARGET))
 
         assert_equal(mining_info['next']['height'], 2016)
-        assert_equal(mining_info['next']['difficulty'], 4)
-        assert_equal(mining_info['next']['bits'], nbits_str(DIFF_4_N_BITS))
-        assert_equal(mining_info['next']['target'], target_str(DIFF_4_TARGET))
+        assert_equal(mining_info['next']['difficulty'], get_difficulty(LIMIT_4_N_BITS))
+        assert_equal(mining_info['next']['bits'], nbits_str(LIMIT_4_N_BITS))
+        assert_equal(mining_info['next']['target'], target_str(LIMIT_4_TARGET))
 
         # Mine first block of the second retarget period
         height = 2016
@@ -117,14 +142,14 @@ class MiningMainnetTest(BitcoinTestFramework):
         assert_equal(node.getblockcount(), height)
 
         mining_info = node.getmininginfo()
-        assert_equal(mining_info['difficulty'], 4)
+        assert_equal(mining_info['difficulty'], get_difficulty(LIMIT_4_N_BITS))
 
         self.log.info("getblock RPC should show historical target")
         block_info = node.getblock(node.getblockhash(1))
 
-        assert_equal(block_info['difficulty'], 1)
-        assert_equal(block_info['bits'], nbits_str(DIFF_1_N_BITS))
-        assert_equal(block_info['target'], target_str(DIFF_1_TARGET))
+        assert_equal(block_info['difficulty'], get_difficulty(LIMIT_N_BITS))
+        assert_equal(block_info['bits'], nbits_str(LIMIT_N_BITS))
+        assert_equal(block_info['target'], target_str(LIMIT_TARGET))
 
 
 if __name__ == '__main__':

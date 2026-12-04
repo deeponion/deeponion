@@ -316,6 +316,7 @@ BASE_SCRIPTS = [
     'deeponion_identity.py',
     'deeponion_block_format.py',
     'deeponion_pos.py',
+    'deeponion_fake_stake.py',
     'rpc_uptime.py',
     'feature_discover.py',
     'wallet_resendwallettransactions.py',

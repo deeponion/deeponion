@@ -1,5 +1,21 @@
 # Seeds
 
+## DeepOnion 2
+
+DeepOnion 2 has no seed nodes yet: `nodes_*.txt` are empty, `src/chainparamsseeds.h` has empty
+lists and is not compiled in, and `vSeeds` / `vFixedSeeds` are cleared in
+`src/kernel/chainparams.cpp`. At launch (see `doc/deeponion-launch.md`):
+
+1. DNS seeds: run a DNS seeder per network and add its hostnames with
+   `vSeeds.emplace_back("...")` in `src/kernel/chainparams.cpp`.
+2. Fixed seeds: collect the seeder's `seeds.txt` for each network, check `PATTERN_AGENT`
+   (`/DeepOnion:<version>/`) and set `MIN_BLOCKS` in `makeseeds.py` to a recent height, then
+   run `makeseeds.py` and `generate-seeds.py` as below, from DeepOnion sources rather than
+   Bitcoin's. Include `chainparamsseeds.h` in `src/kernel/chainparams.cpp` again and set
+   `vFixedSeeds` from its lists (as upstream Bitcoin Core does) for each network that has seeds.
+
+The rest of this file is Bitcoin Core's procedure, kept for reference.
+
 Utility to generate the seeds.txt list that is compiled into the client
 (see [src/chainparamsseeds.h](/src/chainparamsseeds.h) and other utilities in [contrib/seeds](/contrib/seeds)).
 

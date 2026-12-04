@@ -9,6 +9,7 @@
 #include <chain.h>
 #include <chainparams.h>
 #include <consensus/amount.h>
+#include <consensus/merkle.h>
 #include <consensus/validation.h>
 #include <key.h>
 #include <pos/difficulty.h>
@@ -21,8 +22,11 @@
 #include <primitives/block.h>
 #include <primitives/transaction.h>
 #include <addresstype.h>
+#include <script/interpreter.h>
 #include <script/script.h>
 #include <script/solver.h>
+#include <signet.h>
+#include <streams.h>
 #include <test/util/common.h>
 #include <test/util/setup_common.h>
 #include <uint256.h>
@@ -208,6 +212,67 @@ BOOST_AUTO_TEST_CASE(pow_difficulty_ignores_pos_blocks)
     BOOST_CHECK_EQUAL(pos::GetNextPoWTarget(chain.blocks.back().get(), params), expected.GetCompact());
 }
 
+BOOST_AUTO_TEST_CASE(presync_difficulty_transitions)
+{
+    const auto& params{MainParams()};
+    const uint32_t limit{UintToArith256(params.pos.pos_limit).GetCompact()};
+
+    // The first PoS block uses the limit; nothing easier than the limit, ever.
+    BOOST_CHECK(pos::PermittedPoSTransition(params, std::nullopt, limit));
+    BOOST_CHECK(!pos::PermittedPoSTransition(params, std::nullopt, 0x1c0fffff));
+    BOOST_CHECK(!pos::PermittedPoSTransition(params, limit, 0x1e00ffff));
+    BOOST_CHECK(!pos::PermittedPoSTransition(params, limit, 0));
+
+    // Every target GetNextPoSTarget can produce is permitted; one step past its bounds is not.
+    const uint32_t mid{0x1c0fffff};
+    for (const int64_t spacing : {int64_t{-5}, int64_t{0}, int64_t{1}, int64_t{60}, int64_t{600}, int64_t{1'200}, int64_t{1'000'000}}) {
+        TestChain chain;
+        chain.Add(/*pos=*/false, 0, 0x1e01ffff);
+        chain.Add(/*pos=*/true, 60, mid);
+        chain.Add(/*pos=*/true, spacing, mid);
+        const uint32_t next{pos::GetNextPoSTarget(chain.blocks.back().get(), params)};
+        BOOST_TEST_CONTEXT("spacing=" << spacing) { BOOST_CHECK(pos::PermittedPoSTransition(params, mid, next)); }
+    }
+    const int64_t n{params.pos.pos_retarget_window};
+    arith_uint256 old;
+    old.SetCompact(mid);
+    arith_uint256 too_hard{old};
+    too_hard *= static_cast<uint64_t>(n - 1);
+    too_hard /= static_cast<uint64_t>(n + 1);
+    too_hard /= 2;
+    BOOST_CHECK(!pos::PermittedPoSTransition(params, mid, too_hard.GetCompact()));
+    arith_uint256 too_easy{old};
+    too_easy *= static_cast<uint64_t>(3 * n);
+    too_easy /= static_cast<uint64_t>(n + 1);
+    BOOST_CHECK(!pos::PermittedPoSTransition(params, mid, too_easy.GetCompact()));
+
+    // Regtest keeps the limit.
+    const auto regtest{CreateChainParams(ArgsManager{}, ChainType::REGTEST)};
+    const uint32_t reg_limit{UintToArith256(regtest->GetConsensus().pos.pos_limit).GetCompact()};
+    BOOST_CHECK(pos::PermittedPoSTransition(regtest->GetConsensus(), reg_limit, reg_limit));
+    BOOST_CHECK(!pos::PermittedPoSTransition(regtest->GetConsensus(), reg_limit, 0x1f7fffff));
+
+    // The checker follows each kind separately: PoW headers in between do not
+    // reset the PoS target, and PoS headers do not change the PoW one.
+    TestChain chain;
+    chain.Add(/*pos=*/false, 0, 0x1d7fffff);
+    chain.Add(/*pos=*/true, 60, mid);
+    pos::DifficultyTransitionChecker checker{params, *chain.blocks.back()};
+    CBlockHeader pow_header;
+    pow_header.nVersion = VERSIONBITS_TOP_BITS;
+    pow_header.nBits = 0x1d7fffff;
+    CBlockHeader pos_header;
+    pos_header.nVersion = VERSIONBITS_TOP_BITS | BLOCK_VERSION_POS_BIT;
+    pos_header.nBits = mid;
+    BOOST_CHECK(checker.Check(pow_header, 2));
+    BOOST_CHECK(checker.Check(pos_header, 3));
+    BOOST_CHECK(checker.Check(pow_header, 4));
+    pow_header.nBits = 0x1d00ffff; // a PoW change off a retarget height
+    BOOST_CHECK(!checker.Check(pow_header, 5));
+    pos_header.nBits = limit; // far easier than the last PoS header
+    BOOST_CHECK(!checker.Check(pos_header, 5));
+}
+
 BOOST_AUTO_TEST_CASE(modifier_and_kernel)
 {
     const auto& params{MainParams()};
@@ -388,6 +453,75 @@ BOOST_AUTO_TEST_CASE(contextual_header)
     BOOST_CHECK_EQUAL(check(true, 1'800'000'000, last + 1, depth), "");
     BOOST_CHECK_EQUAL(check(true, 1'800'000'000, last + 1, depth + 1), "bad-fork-too-deep");
     BOOST_CHECK_EQUAL(check(false, 1'800'000'001, last, depth + 1), "bad-fork-too-deep");
+}
+
+// Signet (custom challenges only): the block solution goes in the coinbase's
+// witness commitment and commits to the block without the PoS signature, which
+// is made last, over the final block hash.
+BOOST_AUTO_TEST_CASE(signet_pos_block)
+{
+    const CKey signer{GenerateRandomKey()};
+    const CScript challenge{GetScriptForRawPubKey(signer.GetPubKey())};
+    ArgsManager args;
+    args.ForceSetArg("-signetchallenge", HexStr(challenge));
+    const auto signet{CreateChainParams(args, ChainType::SIGNET)};
+    const auto& consensus{signet->GetConsensus()};
+
+    const CKey staker{GenerateRandomKey()};
+    CBlock block{PoSBlock(GetScriptForDestination(WitnessV0KeyHash{staker.GetPubKey()}))};
+    // Witness commitment in the zero-value coinbase.
+    CMutableTransaction coinbase{*block.vtx[0]};
+    coinbase.vin[0].scriptWitness.stack = {std::vector<unsigned char>(32, 0)};
+    block.vtx[0] = MakeTransactionRef(coinbase);
+    const uint256 witness_root{BlockWitnessMerkleRoot(block)};
+    const uint256 commitment{(HashWriter{} << witness_root << uint256::ZERO).GetHash()};
+    std::vector<unsigned char> commitment_data{0xaa, 0x21, 0xa9, 0xed};
+    commitment_data.insert(commitment_data.end(), commitment.begin(), commitment.end());
+    coinbase.vout.emplace_back(0, CScript{} << OP_RETURN << commitment_data);
+    block.vtx[0] = MakeTransactionRef(coinbase);
+    block.hashMerkleRoot = BlockMerkleRoot(block);
+
+    // Without a solution the challenge fails.
+    BOOST_CHECK(!CheckSignetBlockSolution(block, consensus));
+
+    // Sign the signet transaction (over the block with an empty solution section,
+    // as contrib/signet/miner does) and put the solution in the commitment.
+    const std::vector<unsigned char> signet_header{0xec, 0xc7, 0xda, 0xa2};
+    CMutableTransaction placeholder_cb{coinbase};
+    placeholder_cb.vout.back().scriptPubKey << signet_header;
+    CBlock placeholder{block};
+    placeholder.vtx[0] = MakeTransactionRef(placeholder_cb);
+    const auto signet_txs{SignetTxs::Create(placeholder, challenge)};
+    BOOST_REQUIRE(signet_txs);
+    const uint256 sighash{SignatureHash(challenge, signet_txs->m_to_sign, 0, SIGHASH_ALL, 0, SigVersion::BASE)};
+    std::vector<unsigned char> sig;
+    BOOST_REQUIRE(signer.Sign(sighash, sig));
+    sig.push_back(SIGHASH_ALL);
+    std::vector<unsigned char> solution{signet_header};
+    VectorWriter{solution, solution.size()} << (CScript{} << sig) << std::vector<std::vector<unsigned char>>{};
+    coinbase.vout.back().scriptPubKey << solution;
+    block.vtx[0] = MakeTransactionRef(coinbase);
+    block.hashMerkleRoot = BlockMerkleRoot(block);
+    BOOST_CHECK(CheckSignetBlockSolution(block, consensus));
+    BOOST_CHECK_EQUAL(BlockWitnessMerkleRoot(block), witness_root);
+
+    // The PoS signature comes last: one made before the solution was added is invalid.
+    BOOST_CHECK(pos::SignBlock(block, staker));
+    BOOST_CHECK(pos::CheckBlockSignature(block));
+    BOOST_CHECK(CheckSignetBlockSolution(block, consensus));
+    BlockValidationState state;
+    BOOST_CHECK(pos::CheckBlock(block, state, /*check_signature=*/true));
+
+    CBlock unsolved{block};
+    CMutableTransaction unsolved_cb{*block.vtx[0]};
+    unsolved_cb.vout.back().scriptPubKey = CScript{} << OP_RETURN << commitment_data;
+    unsolved.vtx[0] = MakeTransactionRef(unsolved_cb);
+    unsolved.hashMerkleRoot = BlockMerkleRoot(unsolved);
+    BOOST_CHECK(pos::SignBlock(unsolved, staker));
+    BOOST_CHECK(!CheckSignetBlockSolution(unsolved, consensus));
+    unsolved.vtx = block.vtx;
+    unsolved.hashMerkleRoot = block.hashMerkleRoot;
+    BOOST_CHECK(!pos::CheckBlockSignature(unsolved));
 }
 
 BOOST_AUTO_TEST_SUITE_END()

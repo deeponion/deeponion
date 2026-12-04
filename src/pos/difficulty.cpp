@@ -7,6 +7,8 @@
 #include <arith_uint256.h>
 #include <chain.h>
 #include <consensus/params.h>
+#include <pow.h>
+#include <primitives/block.h>
 
 #include <cassert>
 
@@ -73,6 +75,54 @@ unsigned int GetNextPoWTarget(const CBlockIndex* pindexLast, const Consensus::Pa
     target /= params.nPowTargetTimespan;
     if (target > limit) target = limit;
     return target.GetCompact();
+}
+
+bool PermittedPoSTransition(const Consensus::Params& params, std::optional<uint32_t> old_bits, uint32_t new_bits)
+{
+    const arith_uint256 limit{UintToArith256(params.pos.pos_limit)};
+    bool negative, overflow;
+    arith_uint256 target;
+    target.SetCompact(new_bits, &negative, &overflow);
+    if (negative || overflow || target == 0 || target > limit) return false;
+    if (params.pos.pos_no_retargeting || !old_bits) return new_bits == limit.GetCompact();
+
+    // GetNextPoSTarget: old * ((N - 1) * T + 2 * actual) / ((N + 1) * T) with
+    // 0 <= actual <= N * T, so between old * (N - 1) / (N + 1) and old * (3N - 1) / (N + 1),
+    // rounded down by GetCompact.
+    arith_uint256 old;
+    old.SetCompact(*old_bits);
+    if (old > limit) old = limit;
+    const uint64_t n{static_cast<uint64_t>(params.pos.pos_retarget_window)};
+    arith_uint256 lowest{old};
+    lowest *= n - 1;
+    lowest /= n + 1;
+    arith_uint256 highest{old};
+    highest *= 3 * n - 1;
+    highest /= n + 1;
+    if (highest > limit) highest = limit;
+    arith_uint256 lowest_compact;
+    lowest_compact.SetCompact(lowest.GetCompact());
+    return target >= lowest_compact && target <= highest;
+}
+
+DifficultyTransitionChecker::DifficultyTransitionChecker(const Consensus::Params& params, const CBlockIndex& start)
+    : m_params{params},
+      m_last_pow_bits{GetLastBlockIndex(&start, /*proof_of_stake=*/false)->nBits}
+{
+    const CBlockIndex* last_pos{GetLastBlockIndex(&start, /*proof_of_stake=*/true)};
+    if (last_pos->IsProofOfStake()) m_last_pos_bits = last_pos->nBits;
+}
+
+bool DifficultyTransitionChecker::Check(const CBlockHeader& header, int height)
+{
+    if (header.IsProofOfStake()) {
+        if (!PermittedPoSTransition(m_params, m_last_pos_bits, header.nBits)) return false;
+        m_last_pos_bits = header.nBits;
+    } else {
+        if (!PermittedDifficultyTransition(m_params, height, m_last_pow_bits, header.nBits)) return false;
+        m_last_pow_bits = header.nBits;
+    }
+    return true;
 }
 
 } // namespace pos

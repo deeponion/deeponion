@@ -205,15 +205,36 @@ The owner spends through the taproot key path. A script leaf holding the staker 
 spent in a coinstake that pays the same output script back. The exact leaf script is specified
 with Phase 4.
 
-### 3.9 Reorgs and headers
+### 3.9 Reorgs, headers and Fake Stake defences
 
 - Maximum reorg depth: `max_reorg_depth` (mainnet 500; 0 disables it, as on regtest). A header
   whose fork point is deeper than that below the active tip is invalid (`bad-fork-too-deep`).
-- A PoS block's signature is checked whenever its block is (`CheckBlock`), and its kernel before
-  it is stored if it extends the active tip (section 3.3).
+- A PoS block's signature is checked whenever its block is (`CheckBlock`).
 
-Not implemented yet (hardening before the testnet launch, Phase 5): the per-peer limits on unconnected PoS headers and
-blocks, a set of seen kernels to drop duplicate stakes cheaply, and accepting PoS headers only
-near the tip or from peers that delivered valid blocks. Until then a peer can make a node store
-PoS headers that carry no proof, which costs it nothing; the reorg limit bounds how far back they
-can fork.
+PoS headers and blocks cost nothing to make, so a node does not store or keep what it cannot
+check (Fake Stake). These are node policy, not consensus:
+
+- **Kernel before storing** (`ChainstateManager::PreCheckProofOfStake`). A PoS block's kernel is
+  checked before the block is written to disk whenever the answer is certain: its parent is the
+  active tip, or its kernel coin is unspent at the tip and no newer than the fork point (its value
+  and height are then the same on the block's own chain). A failure marks the block invalid.
+- **Unknown kernels.** When the kernel cannot be checked yet (its coin was spent on the active
+  chain after the fork, created on the block's own chain, or never existed), the block is stored
+  only if the node requested it (it lies on the best header chain); it is checked when connected.
+- **Stake modifier when stored.** Each block's modifier is computed when the block is stored, if
+  its parent's is known, so side chains have theirs (`ConnectBlock` sets it too).
+- **Duplicate stakes.** The node remembers the stake (kernel prevout, block time) of the last
+  100,000 stored PoS blocks. An unrequested block reusing a stake seen in another block is not
+  stored; nothing is marked invalid, so the node can still fetch it when a peer announces it.
+- **PoS headers off the active chain.** Each peer has a budget of 1,000 new PoS headers that fork
+  off the active chain below its tip, refilled by one per PoS target spacing; a peer that exceeds
+  it is disconnected. Headers extending the tip are bounded by the future-time limit (a synced
+  node accepts only a few dozen) and, during initial sync, by minimum chain work.
+- **Headers presync** (`HeadersSyncState`, used while a peer's chain is below minimum chain work)
+  checks PoW headers against the last PoW header and PoS headers against the last PoS header,
+  within the bounds of the per-block retarget (`pos::DifficultyTransitionChecker`).
+
+Not covered: a PoS header's chainwork comes from its `nBits`, which needs no kernel. Within the
+retarget bounds and timestamp rules, a forged header chain can claim more work than the real
+one; the node then downloads it, finds the first invalid kernel and disconnects the peer. The
+per-peer budget bounds the cost.

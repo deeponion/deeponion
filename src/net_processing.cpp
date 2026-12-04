@@ -101,6 +101,10 @@ static constexpr auto HEADERS_DOWNLOAD_TIMEOUT_BASE = 15min;
 static constexpr auto HEADERS_DOWNLOAD_TIMEOUT_PER_HEADER = 1ms;
 /** How long to wait for a peer to respond to a getheaders request */
 static constexpr auto HEADERS_RESPONSE_TIME{2min};
+/** DeepOnion: how many new PoS headers forking off the active chain below its tip
+ *  a peer may send at once; the budget refills by one per PoS target spacing.
+ *  PoS headers cost nothing to make (Fake Stake defence, consensus spec 3.9). */
+static constexpr double MAX_SIDE_POS_HEADERS{1000};
 /** Protect at least this many outbound peers from disconnection due to slow/
  * behind headers chain.
  */
@@ -227,6 +231,11 @@ struct QueuedBlock {
 struct Peer {
     /** Same id as the CNode object for this peer */
     const NodeId m_id{0};
+
+    /** DeepOnion: budget of new PoS headers off the active chain (see MAX_SIDE_POS_HEADERS).
+     *  Only accessed in ProcessHeadersMessage, by the message handler thread. */
+    double m_side_pos_header_tokens{MAX_SIDE_POS_HEADERS};
+    NodeClock::time_point m_side_pos_header_refill{NodeClock::now()};
 
     /** Services we offered to this peer.
      *
@@ -3314,6 +3323,34 @@ void PeerManagerImpl::ProcessHeadersMessage(CNode& pfrom, Peer& peer,
     // on startup).
     if (pfrom.HasPermission(NetPermissionFlags::NoBan)) {
         already_validated_work = true;
+    }
+
+    // DeepOnion: PoS headers carry no proof, so budget the new ones that fork off
+    // the active chain below its tip (headers extending the tip are bounded by the
+    // future-time limit once synced, and by minimum chain work during IBD).
+    if (!already_validated_work) {
+        size_t side_pos_headers{0};
+        {
+            LOCK(cs_main);
+            const CBlockIndex* tip{m_chainman.ActiveTip()};
+            if (tip && m_chainman.ActiveChain().FindFork(*chain_start_header) != tip) {
+                for (const CBlockHeader& header : headers) {
+                    if (header.IsProofOfStake() && !m_chainman.m_blockman.LookupBlockIndex(header.GetHash())) ++side_pos_headers;
+                }
+            }
+        }
+        if (side_pos_headers > 0) {
+            const auto now{NodeClock::now()};
+            const auto spacing{m_chainparams.GetConsensus().pos.pos_target_spacing};
+            const double refill{std::chrono::duration<double>(now - peer.m_side_pos_header_refill) / std::chrono::duration<double>(spacing)};
+            peer.m_side_pos_header_tokens = std::min(MAX_SIDE_POS_HEADERS, peer.m_side_pos_header_tokens + std::max(0.0, refill));
+            peer.m_side_pos_header_refill = now;
+            if (side_pos_headers > peer.m_side_pos_header_tokens) {
+                Misbehaving(peer, strprintf("too many proof-of-stake headers off the active chain (%u)", side_pos_headers));
+                return;
+            }
+            peer.m_side_pos_header_tokens -= side_pos_headers;
+        }
     }
 
     // At this point, the headers connect to something in our block index.

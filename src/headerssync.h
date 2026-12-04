@@ -9,6 +9,7 @@
 #include <chain.h>
 #include <consensus/params.h>
 #include <net.h>
+#include <pos/difficulty.h>
 #include <primitives/block.h>
 #include <uint256.h>
 #include <util/bitdeque.h>
@@ -254,6 +255,11 @@ private:
 
     /** Height of m_last_header_received */
     int64_t m_current_height{0};
+
+    /** DeepOnion: difficulty checks of PoW and PoS headers, each against the
+     *  last header of its kind, in PRESYNC and REDOWNLOAD */
+    pos::DifficultyTransitionChecker m_presync_difficulty;
+    pos::DifficultyTransitionChecker m_redownload_difficulty;
 
     /** During phase 2 (REDOWNLOAD), we buffer redownloaded headers in memory
      *  until enough commitments have been verified; those are stored in

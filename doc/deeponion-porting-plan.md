@@ -433,11 +433,9 @@ tests.
     relays as a compact block, and that a forged signature does not poison the block.
   - New tests: `src/test/deeponion_pos_tests.cpp`, `test/functional/deeponion_pos.py` and the
     `test_framework/pos.py` staking helpers (`Staker`).
-  - Not done yet, deferred to before the testnet launch (Phase 5): per-peer limits on unconnected
-    PoS headers, a seen-kernel set, and accepting PoS headers only near the tip (spec 3.9);
-    signet block solutions are untested with PoS blocks; assumeutxo snapshots would need the
-    stake modifier; headers presync and `PermittedDifficultyTransition` know nothing about PoS
-    (minimum chain work is 0 until launch); `mining_mainnet` is still skipped.
+  - Left for Phase 5: Fake Stake hardening (spec 3.9), signet with PoS blocks, PoS-aware headers
+    presync and `mining_mainnet` (all done there). Assumeutxo snapshots would need the stake
+    modifier (open; see `doc/deeponion-launch.md`).
 
 ### Phase 4: wallet and staking
 - Cold staking (section 4, item 9): output type or taproot script path, wallet support for staker
@@ -448,10 +446,30 @@ tests.
 - Extend `contrib/deeponion/localnet.sh` so it checks that a node stakes a PoS block and that all nodes accept it.
 - Exit check: wallets stake on regtest and on a public testnet.
 
-### Phase 5: networking and launch
+### Phase 5: networking and launch (code done; launch waits for Phase 4)
 - Tor stays deferred (decision 7). DNS and onion seeds.
 - PoS header hardening left from Phase 3 (spec 3.9), signet with PoS blocks, `mining_mainnet`.
 - Testnet launch, then mainnet genesis.
+
+- Done notes:
+  - Done before Phase 4 by choice: the code and tooling only. The launch itself waits for wallet
+    staking; `doc/deeponion-launch.md` is the checklist.
+  - Fake Stake defences (spec 3.9): kernel checked before storing whenever certain
+    (`ChainstateManager::PreCheckProofOfStake`), unrequested blocks with unknown kernels or reused
+    stakes are not stored (`m_stake_seen`), the stake modifier is set when a block is stored, and a
+    per-peer budget of 1,000 PoS headers off the active chain (`MAX_SIDE_POS_HEADERS`, refilled
+    once per 60 s) in `net_processing.cpp`. "Accept PoS headers only near the tip" became the
+    budget: headers extending the tip are already bounded by the future-time limit.
+  - Headers presync checks PoW and PoS headers each against the last of their kind
+    (`pos::DifficultyTransitionChecker`, `pos::PermittedPoSTransition`).
+  - Signet: PoS blocks work with signet solutions unchanged; the PoS signature must be made after
+    the solution is inserted (unit test `signet_pos_block`).
+  - `mining_mainnet` runs again on 2016 DeepOnion mainnet blocks
+    (`contrib/deeponion/gen_mainnet_alt.py` with the `grind_nonce.c` grinder).
+  - Seeds: none yet. `contrib/seeds` now targets DeepOnion user agents; Bitcoin's seed lists were
+    removed. `contrib/seeds/README.md` says what to fill in.
+  - New tests: `test/functional/deeponion_fake_stake.py`; `deeponion_pos_tests` gained presync
+    and signet cases.
 
 ### Phase 6: GUI
 - Qt 6 GUI: staking status, branding, themes.

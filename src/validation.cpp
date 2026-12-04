@@ -4239,6 +4239,24 @@ void ChainstateManager::ReportHeadersPresync(int64_t height, int64_t timestamp)
     }
 }
 
+// DeepOnion: Fake Stake defences (doc/deeponion-consensus-spec.md, section 3.9).
+bool ChainstateManager::PreCheckProofOfStake(const CBlock& block, const CBlockIndex& prev, bool& kernel_known, BlockValidationState& state)
+{
+    AssertLockHeld(cs_main);
+    kernel_known = false;
+    const CBlockIndex* tip{ActiveTip()};
+    if (!tip || !pos::HasStakeModifier(prev)) return true;
+    const CBlockIndex* fork{ActiveChain().FindFork(prev)};
+    if (!fork) return true;
+    CCoinsViewCache& coins{ActiveChainstate().CoinsTip()};
+    if (&prev != tip) {
+        const std::optional<Coin> coin{coins.GetCoin(block.vtx[1]->vin[0].prevout)};
+        if (!coin || static_cast<int>(coin->nHeight) > fork->nHeight) return true;
+    }
+    kernel_known = true;
+    return pos::CheckProofOfStake(block, &prev, coins, GetConsensus(), state);
+}
+
 /** Store block on disk. If dbp is non-nullptr, the file is known to already reside on disk */
 bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock, BlockValidationState& state, CBlockIndex** ppindex, bool fRequested, const FlatFilePos* dbp, bool* fNewBlock, bool min_pow_checked)
 {
@@ -4292,17 +4310,34 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
 
     const CChainParams& params{GetParams()};
 
-    // DeepOnion: check the kernel before storing a PoS block that extends the
-    // active tip (other PoS blocks are checked when connected)
+    // DeepOnion: Fake Stake defences (doc/deeponion-consensus-spec.md section 3.9):
+    // check the kernel before storing a PoS block whenever the answer is certain
+    // (kernel_known), and do not store unrequested blocks whose kernel cannot be
+    // checked yet or that reuse a stake already seen in another block.
+    bool kernel_known{false};
+    std::pair<COutPoint, uint32_t> stake;
     if (!CheckBlock(block, state, params.GetConsensus()) ||
         !ContextualCheckBlock(block, state, *this, pindex->pprev) ||
-        (block.IsProofOfStake() && pindex->pprev == ActiveTip() &&
-         !pos::CheckProofOfStake(block, pindex->pprev, ActiveChainstate().CoinsTip(), params.GetConsensus(), state))) {
+        (block.IsProofOfStake() && !PreCheckProofOfStake(block, *pindex->pprev, kernel_known, state))) {
         if (Assume(state.IsInvalid())) {
             ActiveChainstate().InvalidBlockFound(pindex, state);
         }
         LogError("%s: %s\n", __func__, state.ToString());
         return false;
+    }
+    if (block.IsProofOfStake()) {
+        stake = {block.vtx[1]->vin[0].prevout, block.nTime};
+        if (!fRequested) {
+            if (!kernel_known) {
+                LogDebug(BCLog::VALIDATION, "%s: not storing unrequested PoS block %s whose kernel cannot be checked yet\n", __func__, block.GetHash().ToString());
+                return true;
+            }
+            const auto seen{m_stake_seen.find(stake)};
+            if (seen != m_stake_seen.end() && seen->second != block.GetHash()) {
+                LogDebug(BCLog::VALIDATION, "%s: not storing unrequested PoS block %s: its stake was used by block %s\n", __func__, block.GetHash().ToString(), seen->second.ToString());
+                return true;
+            }
+        }
     }
 
     // Header is valid/has work, merkle tree and segwit merkle tree are good...RELAY NOW
@@ -4328,6 +4363,22 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
         ReceivedBlockTransactions(block, pindex, blockPos);
     } catch (const std::runtime_error& e) {
         return FatalError(GetNotifications(), state, strprintf(_("System error while saving block to disk: %s"), e.what()));
+    }
+
+    // DeepOnion: the stake modifier depends only on the chain of blocks, so set it
+    // now (for side chains too) when the parent's is known; ConnectBlock sets it as well.
+    // (The genesis block, stored again by -reindex, has no parent and a null modifier.)
+    if (pindex->pprev && pos::HasStakeModifier(*pindex->pprev)) {
+        pindex->nStakeModifier = pos::ComputeStakeModifier(pindex->pprev->nStakeModifier, block);
+        if (block.IsProofOfStake()) pindex->prevoutStake = block.vtx[1]->vin[0].prevout;
+        m_blockman.m_dirty_blockindex.insert(pindex);
+    }
+    if (block.IsProofOfStake() && m_stake_seen.emplace(stake, block.GetHash()).second) {
+        m_stake_seen_order.push_back(stake);
+        if (m_stake_seen_order.size() > MAX_STAKE_SEEN) {
+            m_stake_seen.erase(m_stake_seen_order.front());
+            m_stake_seen_order.pop_front();
+        }
     }
 
     // TODO: FlushStateToDisk() handles flushing of both block and chainstate
