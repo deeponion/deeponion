@@ -53,11 +53,16 @@ Each item has a recommendation. All of them are the project's call.
      full block is checked.
 
    This choice shapes `AcceptBlockHeader`, `GetBlockProof` and the presync logic, so it comes first.
-3. **PoW hash: X13 or SHA256d.** X13 keeps DeepOnion's identity and its separation from Bitcoin
-   ASICs. SHA256d keeps upstream code untouched. If PoW only bootstraps the chain before switching
-   to pure PoS (common for PoS coins), SHA256d is simpler.
-4. **PoW phase length and reward schedule.** Decided: total supply is capped at 25M, as on master.
-   See section 4, item 10. Still open: how the initial coins are distributed (item 8).
+3. **PoW hash: SHA256d for now (decided, revisitable until mainnet).** Development and testnets
+   use SHA256d. Because PoW only runs during the 14-day launch phase (item 4), the algorithm
+   decides who receives the launch distribution. With SHA256d, Bitcoin ASIC owners could take most
+   of it. Alternatives: RandomX (CPU-oriented, fairest) and X13 (master's, has ASICs).
+
+   To keep the choice open, the block ID stays `CBlockHeader::GetHash()` (SHA256d) and the PoW check
+   calls a separate `GetPoWHash()` hook in `src/pos/`. Switching later changes that one function
+   plus the chain params' genesis/`powLimit`. The final choice must be made before mainnet genesis;
+   after that, changing it is a hard fork (though it would affect only the launch blocks).
+4. **Launch: 14-day PoW phase minting 5M, then PoS (decided).** See section 4, items 8 and 10.
 5. **Soft forks: all active from the first block.** Required. See section 3 for the full list of
    fork points to remove.
 6. **Segwit and the coinstake.** With the coinstake at `vtx[1]`, the witness commitment and merkle
@@ -137,14 +142,15 @@ Each item has a recommendation; together they would form the DeepOnion 2 consens
 
 ### Chain design
 
-8. **PoW only to bootstrap, then pure PoS (recommended).** A PoS chain needs coins in many hands
-   before anyone can stake. Options:
-   - a short PoW phase (e.g. the first few thousand blocks) that ends at a fixed height;
-   - a genesis distribution, for example a snapshot of the current DeepOnion chain's balances that holders claim on the new chain.
-
-   Either way, running hybrid PoW+PoS forever, as master does, means two difficulty algorithms and
-   tricky interplay between PoW and PoS blocks (who wins ties, chainwork weighting). Ending PoW
-   removes that, and it makes decision 3 (X13 vs SHA256d) matter only for the bootstrap.
+8. **Short PoW launch phase, then pure PoS (decided).** No snapshot or premine. PoW runs for
+   heights 1 to 20,160 (14 days of 60 s blocks) and mints the launch distribution `D` = 5M. From
+   height 20,161, only PoS blocks are valid. This removes the hybrid PoW+PoS interplay that master
+   has, and needs only one difficulty algorithm in the long run.
+   - Overlap: allow PoS blocks before height 20,161 as soon as launch coins have reached the minimum
+     stake depth. Staking difficulty then settles before PoW ends, and the chain cannot stall at
+     the switch if few stakers are online. PoW blocks above 20,160 are invalid.
+   - A PoS block during the overlap earns the PoS reward. Because the PoW reward per block is larger,
+     the supply bound in item 10 still holds (the cap test covers it).
 9. **Cold (delegated) staking from genesis (strongly recommended).** The staking key and the
    spending key differ. An always-online node stakes with a key that can only create coinstakes
    that pay back to the same script, while the owner's spending key stays offline or on a hardware
@@ -152,30 +158,29 @@ Each item has a recommendation; together they would form the DeepOnion 2 consens
    rule enforcing "coinstake pays back to the same script". Adding it at genesis avoids a later
    soft fork, and it is the biggest security improvement for stakers.
 10. **Reward model: total supply capped at 25M (decided).** `MAX_MONEY` = 25,000,000 ONION, as on
-    master (`master:src/amount.h`), and the reward schedule is built so total supply can never
-    exceed it:
-    - `D` = everything created before PoS rewards start: genesis/snapshot distribution plus all PoW
-      bootstrap rewards. Fixed by the item 8 decision.
-    - PoS block reward `R0`, halved every `H` blocks: `R0 = (25M - D) / (2 * H)`, rounded down to the
-      satoshi. Halving is an integer right shift, so the reward series sums to just under `25M - D`.
-      Total supply approaches 25M and ends a fraction of a coin below it.
-    - Recommended `H` = 4 years of 60 s blocks = 2,102,400 blocks (master's `YEARLY_POS_BLOCK_COUNT` x 4).
-    - Fees go to the staker. On master they are burned: a PoS block's coinbase must pay 0, and the
-      coinstake may claim only the coin-age reward. Paying fees to the staker creates no new coins.
-    - Consensus: the coinstake may claim at most `reward(height) + fees`. Amount, not coin age.
-    - A unit test (like Bitcoin's `subsidy_limit_test`) sums the reward for every height plus `D` and
-      asserts it stays at or below `MAX_MONEY`.
-    - Trade-off of a hard cap: once rewards have halved away, stakers earn only fees. A 4-year
-      halving keeps meaningful rewards for well over a decade.
+    master (`master:src/amount.h`). Exact consensus values (mainnet):
 
-    Example values (H = 2,102,400):
+    | Parameter | Value |
+    |---|---|
+    | PoW phase | heights 1 to 20,160 (14 days at 60 s) |
+    | PoW reward `Rw` | 24,801,587,301 sat = 248.01587301 ONION per block (`floor(5M / 20,160)`) |
+    | Launch distribution `D` | `Rw x 20,160` = 4,999,999.9998816 ONION |
+    | PoS base reward `R0` | 475,646,879 sat = 4.75646879 ONION per block (`floor((25M - D) / (2 x H))`) |
+    | Halving interval `H` | 2,102,400 blocks (4 years of 60 s blocks) |
+    | PoS reward at height `h` (h > 20,160) | `R0 >> ((h - 20,161) / H)`; halvings at 2,122,561, 4,224,961, 6,327,361, ... |
+    | Maximum total supply | 24,999,999.5896416 ONION (0.41 below the cap) |
+    | PoS issuance, year 1 | about 2.5M = 50% of `D` |
+    | Fees | go to the block's miner/staker; they create no coins |
 
-    | D (initial distribution) | R0 per PoS block | Year-1 PoS issuance vs D |
-    |---|---|---|
-    | 0 | 5.94558599 ONION | n/a |
-    | 5M | 4.75646879 ONION | 50% |
-    | 10M | 3.56735159 ONION | 18.7% |
-    | 18M (master's height-1 swap amount) | 1.66476407 ONION | 4.9% |
+    - The halving clock starts at the first PoS-only height (20,161), not block 0. Otherwise the
+      first 20,160 PoS rewards are never issued and supply ends about 95,896 ONION short of the cap.
+    - Consensus: the coinbase (PoW) or coinstake (PoS) may claim at most `reward(height) + fees`.
+      For PoS this is by amount, not coin age.
+    - A unit test (like Bitcoin's `subsidy_limit_test`) sums the maximum reward at every height and
+      asserts the total stays at or below `MAX_MONEY`.
+    - Trade-off of a hard cap: once rewards have halved away, stakers earn only fees. A 4-year halving
+      keeps meaningful rewards for well over a decade.
+    - Regtest/testnet use the same formulas with their own (shorter) heights (item 14).
 11. **Coinstake rules.** Master's rules are listed below for reference. Proposed changes for
     DeepOnion 2:
     - Consensus: the coinstake must pay back to the kernel's own script (which enables cold
@@ -238,7 +243,7 @@ Each item has a recommendation; together they would form the DeepOnion 2 consens
     - Internal Bitcoin names (`CBlock`, `bitcoin_node` targets, ...) stay. User-facing names change.
 14. **Fast staking on regtest (decided).** Tests and `localnet.sh` must reach and stake PoS blocks
     within seconds:
-    - PoW bootstrap ends at a low height (e.g. 100 blocks).
+    - The PoW phase ends at a low height (e.g. 100 blocks), with the same reward formulas scaled down.
     - Minimum stake depth of a few blocks, maturity of a few blocks, and minimum stake amount ~0.
     - An easiest-possible PoS target and a `fPoSNoRetargeting` flag (like regtest's
       `fPowNoRetargeting`).
