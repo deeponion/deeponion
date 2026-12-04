@@ -79,6 +79,9 @@ static Consensus::PoSParams MainNetPoSParams()
     pos.pow_last_height = 20160;                 // 14 days of 60 s PoW blocks
     pos.pow_phase_supply = 5'000'000 * COIN;
     pos.pos_halving_interval = 2'102'400;        // 4 years of 60 s blocks
+    pos.pos_base_reward = pos.CappedPosBaseReward(); // 25M cap
+    pos.pos_limit = uint256{"00000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
+    pos.pos_retarget_window = 20;
     pos.pos_target_spacing = std::chrono::seconds{60};
     pos.stake_min_depth = 1440;                  // 1 day
     pos.min_stake_amount = 1 * COIN;
@@ -112,8 +115,8 @@ public:
         // DeepOnion: provisional CPU-mineable PoW limit; the PoW launch phase is designed in Phase 3.
         // It must stay below 2^256 / (4 * nPowTargetTimespan) so retargeting cannot overflow.
         consensus.powLimit = uint256{"000001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
-        consensus.nPowTargetTimespan = 14 * 24 * 60 * 60; // two weeks
-        consensus.nPowTargetSpacing = 10 * 60;
+        consensus.nPowTargetTimespan = 2016 * 60; // DeepOnion: 60 s PoW blocks, retarget every 2016 blocks
+        consensus.nPowTargetSpacing = 60;
         consensus.fPowAllowMinDifficultyBlocks = false;
         consensus.enforce_BIP94 = true; // DeepOnion: BIP94 on every network
         consensus.fPowNoRetargeting = false;
@@ -192,8 +195,8 @@ public:
         // DeepOnion: provisional CPU-mineable PoW limit; the PoW launch phase is designed in Phase 3.
         // It must stay below 2^256 / (4 * nPowTargetTimespan) so retargeting cannot overflow.
         consensus.powLimit = uint256{"000001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
-        consensus.nPowTargetTimespan = 14 * 24 * 60 * 60; // two weeks
-        consensus.nPowTargetSpacing = 10 * 60;
+        consensus.nPowTargetTimespan = 2016 * 60; // DeepOnion: 60 s PoW blocks, retarget every 2016 blocks
+        consensus.nPowTargetSpacing = 60;
         consensus.fPowAllowMinDifficultyBlocks = false; // DeepOnion: min-difficulty blocks only on regtest
         consensus.enforce_BIP94 = true; // DeepOnion: BIP94 on every network
         consensus.fPowNoRetargeting = false;
@@ -272,8 +275,8 @@ public:
         // DeepOnion: provisional CPU-mineable PoW limit; the PoW launch phase is designed in Phase 3.
         // It must stay below 2^256 / (4 * nPowTargetTimespan) so retargeting cannot overflow.
         consensus.powLimit = uint256{"000001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
-        consensus.nPowTargetTimespan = 14 * 24 * 60 * 60; // two weeks
-        consensus.nPowTargetSpacing = 10 * 60;
+        consensus.nPowTargetTimespan = 2016 * 60; // DeepOnion: 60 s PoW blocks, retarget every 2016 blocks
+        consensus.nPowTargetSpacing = 60;
         consensus.fPowAllowMinDifficultyBlocks = false; // DeepOnion: min-difficulty blocks only on regtest
         consensus.enforce_BIP94 = true; // DeepOnion: BIP94 on every network
         consensus.fPowNoRetargeting = false;
@@ -378,8 +381,8 @@ public:
         consensus.signet_blocks = true;
         consensus.signet_challenge.assign(bin.begin(), bin.end());
         consensus.nSubsidyHalvingInterval = 210000;
-        consensus.nPowTargetTimespan = 14 * 24 * 60 * 60; // two weeks
-        consensus.nPowTargetSpacing = 10 * 60;
+        consensus.nPowTargetTimespan = 2016 * 60; // DeepOnion: 60 s PoW blocks, retarget every 2016 blocks
+        consensus.nPowTargetSpacing = 60;
         consensus.fPowAllowMinDifficultyBlocks = false;
         consensus.enforce_BIP94 = true; // DeepOnion: BIP94 on every network
         consensus.fPowNoRetargeting = false;
@@ -471,16 +474,22 @@ public:
         m_assumed_chain_state_size = 0;
 
         ApplyDeploymentOptions(opts.dep_opts);
-        // DeepOnion: tiny PoS parameters so tests reach and stake PoS blocks quickly (plan item 14).
-        consensus.pos.pow_last_height = 100;
-        consensus.pos.pow_phase_supply = 100 * 50 * COIN;
+        // DeepOnion: PoS parameters for tests (plan item 14). PoW keeps Bitcoin's
+        // regtest schedule (50 coins, halving every 150 blocks) and stays valid,
+        // so upstream tests keep working; PoS blocks can be staked alongside it
+        // (the overlap) after a few blocks. -powlastheight ends the PoW phase.
+        consensus.pos.pow_last_height = opts.pow_last_height.value_or(1'000'000);
+        consensus.pos.pow_phase_supply = CAmount{consensus.pos.pow_last_height} * 50 * COIN;
         consensus.pos.pos_halving_interval = 150;
+        consensus.pos.pos_base_reward = 1 * COIN;
+        consensus.pos.pos_limit = uint256{"7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
+        consensus.pos.pos_retarget_window = 20;
         consensus.pos.pos_target_spacing = std::chrono::seconds{60};
         consensus.pos.stake_min_depth = 2;
         consensus.pos.min_stake_amount = 1;
-        consensus.pos.maturity = 2;
-        consensus.pos.max_reorg_depth = 500;
-        consensus.pos.max_future_block_time = std::chrono::seconds{120};
+        consensus.pos.maturity = 100;
+        consensus.pos.max_reorg_depth = opts.max_reorg_depth.value_or(0);
+        consensus.pos.max_future_block_time = std::chrono::seconds{opts.max_future_block_time.value_or(2 * 60 * 60)};
         consensus.pos.stake_timestamp_granularity = std::chrono::seconds{1};
         consensus.pos.pos_no_retargeting = true;
 

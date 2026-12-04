@@ -213,6 +213,15 @@ UniValue blockheaderToJSON(const CBlockIndex& tip, const CBlockIndex& blockindex
     result.pushKV("difficulty", GetDifficulty(blockindex));
     result.pushKV("chainwork", blockindex.nChainWork.GetHex());
     result.pushKV("nTx", blockindex.nTx);
+    // DeepOnion: PoS index data
+    result.pushKV("proofofstake", blockindex.IsProofOfStake());
+    result.pushKV("stakemodifier", blockindex.nStakeModifier.GetHex());
+    if (blockindex.IsProofOfStake()) {
+        UniValue prevout(UniValue::VOBJ);
+        prevout.pushKV("txid", blockindex.prevoutStake.hash.GetHex());
+        prevout.pushKV("vout", blockindex.prevoutStake.n);
+        result.pushKV("prevoutstake", std::move(prevout));
+    }
 
     if (blockindex.pprev)
         result.pushKV("previousblockhash", blockindex.pprev->GetBlockHash().GetHex());
@@ -664,6 +673,13 @@ static RPCMethod getblockheader()
                             {RPCResult::Type::NUM, "difficulty", "The difficulty"},
                             {RPCResult::Type::STR_HEX, "chainwork", "Expected number of hashes required to produce the current chain"},
                             {RPCResult::Type::NUM, "nTx", "The number of transactions in the block"},
+                            {RPCResult::Type::BOOL, "proofofstake", "Whether the block is a proof-of-stake block"}, // DeepOnion
+                            {RPCResult::Type::STR_HEX, "stakemodifier", "The stake modifier after this block (zero until the block is connected)"},
+                            {RPCResult::Type::OBJ, "prevoutstake", /*optional=*/true, "The kernel input (proof-of-stake blocks only, once connected)",
+                            {
+                                {RPCResult::Type::STR_HEX, "txid", "The kernel input's transaction id"},
+                                {RPCResult::Type::NUM, "vout", "The kernel input's output index"},
+                            }},
                             {RPCResult::Type::STR_HEX, "previousblockhash", /*optional=*/true, "The hash of the previous block (if available)"},
                             {RPCResult::Type::STR_HEX, "nextblockhash", /*optional=*/true, "The hash of the next block (if available)"},
                         }},
@@ -804,6 +820,14 @@ static std::vector<RPCResult> GetBlockFields(RPCResult tx_result, std::optional<
     fields.emplace_back(RPCResult::Type::NUM, "difficulty", "The difficulty");
     fields.emplace_back(RPCResult::Type::STR_HEX, "chainwork", "Expected number of hashes required to produce the chain up to this block (in hex)");
     fields.emplace_back(RPCResult::Type::NUM, "nTx", "The number of transactions in the block");
+    // DeepOnion: PoS index data
+    fields.emplace_back(RPCResult::Type::BOOL, "proofofstake", "Whether the block is a proof-of-stake block");
+    fields.emplace_back(RPCResult::Type::STR_HEX, "stakemodifier", "The stake modifier after this block (zero until the block is connected)");
+    fields.emplace_back(RPCResult::Type::OBJ, "prevoutstake", /*optional=*/true, "The kernel input (proof-of-stake blocks only, once connected)",
+                        std::vector<RPCResult>{
+                            {RPCResult::Type::STR_HEX, "txid", "The kernel input's transaction id"},
+                            {RPCResult::Type::NUM, "vout", "The kernel input's output index"},
+                        });
     fields.emplace_back(RPCResult::Type::STR_HEX, "previousblockhash", /*optional=*/true, "The hash of the previous block (if available)");
     fields.emplace_back(RPCResult::Type::STR_HEX, "nextblockhash", /*optional=*/true, "The hash of the next block (if available)");
     if (elision_msg) {

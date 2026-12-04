@@ -100,25 +100,25 @@ constexpr static struct {
     unsigned int extranonce;
     unsigned int nonce;
 } BLOCKINFO[]{
-    {0, 3562852397}, {500, 38724965}, {1000, 953054263}, {400, 559962505}, {800, 259741325}, {300, 109451441},
-    {1300, 62507888}, {600, 1114471388}, {1000, 204202245}, {900, 397117081}, {800, 387926824}, {600, 88961849},
-    {0, 76531420}, {800, 883944534}, {1000, 90245924}, {400, 321505296}, {400, 78205309}, {500, 929172690},
-    {400, 375259560}, {500, 61154440}, {500, 128598663}, {100, 286739052}, {1100, 816656293}, {700, 158274781},
-    {800, 957279987}, {400, 37693669}, {900, 93986864}, {0, 122023595}, {400, 706801319}, {500, 116062378},
-    {1300, 458721442}, {500, 624759247}, {1400, 57480454}, {1100, 373343856}, {1200, 390842941}, {1200, 140109167},
-    {400, 215273629}, {1500, 143334967}, {1200, 838262175}, {1500, 626948629}, {900, 5149624}, {400, 190548611},
-    {400, 298171724}, {1100, 15944230}, {600, 404145115}, {800, 1395905564}, {800, 210315563}, {700, 119401926},
-    {100, 131146737}, {200, 538035685}, {500, 149209352}, {500, 113653291}, {1200, 489386940}, {900, 96213304},
-    {1200, 198254986}, {600, 87412540}, {1000, 219777207}, {500, 140555604}, {900, 247031739}, {300, 179892084},
-    {0, 48124690}, {1200, 10853351}, {100, 224240632}, {200, 78484252}, {1100, 149982343}, {1300, 39300614},
-    {400, 58753692}, {1200, 239173325}, {1400, 33224737}, {1400, 26910453}, {500, 162838856}, {800, 2769414},
-    {700, 160740393}, {400, 132707126}, {700, 53736585}, {300, 307276878}, {700, 216820802}, {1100, 278983014},
-    {400, 295260821}, {1100, 929354337}, {600, 22660403}, {1200, 776016922}, {1000, 250555075}, {600, 95123968},
-    {1400, 52525480}, {1000, 853244629}, {700, 175159383}, {1400, 251864895}, {1000, 46344961}, {1200, 286805559},
-    {700, 541910298}, {400, 98550646}, {1100, 194075547}, {1500, 471873330}, {1300, 341443114}, {600, 260520300},
-    {600, 99097729}, {1000, 35396790}, {1500, 336512616}, {100, 213636781}, {1000, 476682363}, {800, 309339093},
-    {600, 90793945}, {0, 164145207}, {1200, 207620337}, {300, 712343079}, {900, 298644681}, {1400, 759608316},
-    {1300, 167504923}, {1200, 68475236}
+    {0, 3573727339}, {500, 46600330}, {1000, 978460395}, {400, 565272360}, {800, 262010483}, {300, 119105114},
+    {1300, 102456069}, {600, 1116891954}, {1000, 220405564}, {900, 399752322}, {800, 392932024}, {600, 94912567},
+    {0, 82842342}, {800, 887659763}, {1000, 100844958}, {400, 343685313}, {400, 81017386}, {500, 943599598},
+    {400, 378641173}, {500, 65874951}, {500, 130319793}, {100, 288895213}, {1100, 816864088}, {700, 175287270},
+    {800, 966939637}, {400, 43485840}, {900, 96431729}, {0, 124885028}, {400, 722229156}, {500, 129295841},
+    {1300, 467564398}, {500, 629765197}, {1400, 62276052}, {1100, 385825687}, {1200, 391084601}, {1200, 141483396},
+    {400, 246942490}, {1500, 143349105}, {1200, 848816301}, {1500, 632875181}, {900, 5519469}, {400, 190824091},
+    {400, 303707412}, {1100, 40712204}, {600, 407593190}, {800, 1396279745}, {800, 216283208}, {700, 131202893},
+    {100, 144472694}, {200, 539521691}, {500, 164865773}, {500, 158075162}, {1200, 495579632}, {900, 105059155},
+    {1200, 205214108}, {600, 89456556}, {1000, 229395995}, {500, 141252107}, {900, 250618300}, {300, 182798377},
+    {0, 52249858}, {1200, 12981325}, {100, 241209679}, {200, 85652598}, {1100, 156330341}, {1300, 78999981},
+    {400, 60752776}, {1200, 241341418}, {1400, 33849573}, {1400, 29661860}, {500, 165152728}, {800, 5700780},
+    {700, 167082866}, {400, 153457876}, {700, 66878339}, {300, 324861805}, {700, 230376563}, {1100, 280561063},
+    {400, 306901966}, {1100, 930892713}, {600, 35739783}, {1200, 780290595}, {1000, 253173516}, {600, 117578824},
+    {1400, 52933390}, {1000, 858614167}, {700, 176589742}, {1400, 261013685}, {1000, 60839475}, {1200, 301787246},
+    {700, 542219714}, {400, 100146784}, {1100, 205655971}, {1500, 474503424}, {1300, 349813149}, {600, 263316935},
+    {600, 101428027}, {1000, 36191490}, {1500, 339123369}, {100, 219422057}, {1000, 479866300}, {800, 321292244},
+    {600, 92699995}, {0, 165694802}, {1200, 232704869}, {300, 719671919}, {900, 312846590}, {1400, 785187002},
+    {1300, 168081754}, {1200, 69250959}
 };
 
 static std::unique_ptr<CBlockIndex> CreateBlockIndex(int nHeight, CBlockIndex* active_chain_tip) EXCLUSIVE_LOCKS_REQUIRED(cs_main)
@@ -566,21 +566,12 @@ void MinerTestingSetup::TestBasicMining(const CScript& scriptPubKey, const std::
         LOCK(tx_mempool.cs);
 
         // subsidy changing
+        // DeepOnion: no halving within the PoW phase; its last block is at
+        // pos.pow_last_height (20160 on mainnet), after which PoW blocks are invalid.
+        const int pow_last_height{m_node.chainman->GetConsensus().pos.pow_last_height};
         int nHeight = m_node.chainman->ActiveChain().Height();
-        // Create an actual 209999-long block chain (without valid blocks).
-        while (m_node.chainman->ActiveChain().Tip()->nHeight < 209999) {
-            CBlockIndex* prev = m_node.chainman->ActiveChain().Tip();
-            CBlockIndex* next = new CBlockIndex();
-            next->phashBlock = new uint256(m_rng.rand256());
-            m_node.chainman->ActiveChainstate().CoinsTip().SetBestBlock(next->GetBlockHash());
-            next->pprev = prev;
-            next->nHeight = prev->nHeight + 1;
-            next->BuildSkip();
-            m_node.chainman->ActiveChain().SetTip(*next);
-        }
-        BOOST_REQUIRE(mining->createNewBlock(options, /*cooldown=*/false));
-        // Extend to a 210000-long block chain.
-        while (m_node.chainman->ActiveChain().Tip()->nHeight < 210000) {
+        // Create an actual (pow_last_height - 1)-long block chain (without valid blocks).
+        while (m_node.chainman->ActiveChain().Tip()->nHeight < pow_last_height - 1) {
             CBlockIndex* prev = m_node.chainman->ActiveChain().Tip();
             CBlockIndex* next = new CBlockIndex();
             next->phashBlock = new uint256(m_rng.rand256());
@@ -607,6 +598,19 @@ void MinerTestingSetup::TestBasicMining(const CScript& scriptPubKey, const std::
         hash = tx.GetHash();
         TryAddToMempool(tx_mempool, entry.Fee(LOWFEE).Time(Now<NodeSeconds>()).SpendsCoinbase(false).FromTx(tx));
         BOOST_CHECK_EXCEPTION(mining->createNewBlock(options, /*cooldown=*/false), std::runtime_error, HasReason("block-script-verify-flag-failed"));
+
+        // DeepOnion: extend to pow_last_height; a PoW block after it is invalid.
+        while (m_node.chainman->ActiveChain().Tip()->nHeight < pow_last_height) {
+            CBlockIndex* prev = m_node.chainman->ActiveChain().Tip();
+            CBlockIndex* next = new CBlockIndex();
+            next->phashBlock = new uint256(m_rng.rand256());
+            m_node.chainman->ActiveChainstate().CoinsTip().SetBestBlock(next->GetBlockHash());
+            next->pprev = prev;
+            next->nHeight = prev->nHeight + 1;
+            next->BuildSkip();
+            m_node.chainman->ActiveChain().SetTip(*next);
+        }
+        BOOST_CHECK_EXCEPTION(mining->createNewBlock(options, /*cooldown=*/false), std::runtime_error, HasReason("bad-pow-height"));
 
         // Delete the dummy blocks again.
         while (m_node.chainman->ActiveChain().Tip()->nHeight > nHeight) {
@@ -918,7 +922,8 @@ BOOST_AUTO_TEST_CASE(CreateNewBlock_validity)
         std::string reason{"stale reason"};
         std::string debug{"stale debug"};
         if (current_height % 2 == 0) {
-            BOOST_REQUIRE(mining->submitBlock(block, reason, debug));
+            const bool submitted{mining->submitBlock(block, reason, debug)};
+            BOOST_REQUIRE_MESSAGE(submitted, reason + " " + debug);
             BOOST_REQUIRE_EQUAL(reason, "");
             BOOST_REQUIRE_EQUAL(debug, "");
 

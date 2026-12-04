@@ -214,12 +214,13 @@ BOOST_AUTO_TEST_CASE(header_proof)
     BOOST_CHECK(!pos::CheckHeaderProof(bad, main_consensus, state));
     BOOST_CHECK_EQUAL(state.GetRejectReason(), "high-hash");
 
-    // PoS headers are not valid until Phase 3, whatever their hash.
-    CBlockHeader pos_header{genesis};
+    // A PoS header carries no proof of work: its kernel is checked with the
+    // block (src/pos/stake.cpp), so any hash passes here.
+    CBlockHeader pos_header{bad};
     pos_header.nVersion |= BLOCK_VERSION_POS_BIT;
     BlockValidationState pos_state;
-    BOOST_CHECK(!pos::CheckHeaderProof(pos_header, consensus, pos_state));
-    BOOST_CHECK_EQUAL(pos_state.GetRejectReason(), "bad-pos-not-enabled");
+    BOOST_CHECK(pos::CheckHeaderProof(pos_header, main_consensus, pos_state));
+    BOOST_CHECK(pos_state.IsValid());
 }
 
 BOOST_AUTO_TEST_CASE(version_bits_ignore_pos_bit)
@@ -239,19 +240,26 @@ BOOST_AUTO_TEST_CASE(version_bits_ignore_pos_bit)
     BOOST_CHECK_EQUAL(version & BLOCK_VERSION_POS_BIT, 0);
 }
 
-BOOST_AUTO_TEST_CASE(validation_rejects_pos_header)
+BOOST_AUTO_TEST_CASE(validation_accepts_pos_header)
 {
     const CBlockIndex* tip{WITH_LOCK(cs_main, return m_node.chainman->ActiveChain().Tip())};
     CBlockHeader header;
     header.nVersion = VERSIONBITS_TOP_BITS | BLOCK_VERSION_POS_BIT;
     header.hashPrevBlock = tip->GetBlockHash();
     header.nTime = tip->nTime + 1;
-    header.nBits = tip->nBits;
+    header.nBits = UintToArith256(Params().GetConsensus().pos.pos_limit).GetCompact();
 
-    const std::vector<CBlockHeader> headers{header};
+    // A PoS header with the PoS target is stored, though its block is not yet known.
     BlockValidationState state;
-    BOOST_CHECK(!m_node.chainman->ProcessNewBlockHeaders(headers, /*min_pow_checked=*/true, state));
-    BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-pos-not-enabled");
+    BOOST_CHECK(m_node.chainman->ProcessNewBlockHeaders(std::vector{header}, /*min_pow_checked=*/true, state));
+    BOOST_CHECK(state.IsValid());
+    BOOST_CHECK(WITH_LOCK(cs_main, return m_node.chainman->m_blockman.LookupBlockIndex(header.GetHash())) != nullptr);
+
+    // One with another target is not.
+    header.nBits = 0x1d00ffff;
+    BlockValidationState bad_state;
+    BOOST_CHECK(!m_node.chainman->ProcessNewBlockHeaders(std::vector{header}, /*min_pow_checked=*/true, bad_state));
+    BOOST_CHECK_EQUAL(bad_state.GetRejectReason(), "bad-diffbits");
     BOOST_CHECK(WITH_LOCK(cs_main, return m_node.chainman->m_blockman.LookupBlockIndex(header.GetHash())) == nullptr);
 }
 

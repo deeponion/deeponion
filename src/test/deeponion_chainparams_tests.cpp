@@ -174,7 +174,8 @@ BOOST_AUTO_TEST_CASE(pos_params)
     BOOST_CHECK(!main_pos.pos_no_retargeting);
 
     // The full schedule (PoW phase plus every PoS halving) stays within 25M.
-    for (const auto chain : {ChainType::MAIN, ChainType::TESTNET, ChainType::TESTNET4, ChainType::SIGNET, ChainType::REGTEST}) {
+    // (Regtest keeps Bitcoin's halving PoW schedule and a 1-coin PoS reward instead.)
+    for (const auto chain : {ChainType::MAIN, ChainType::TESTNET, ChainType::TESTNET4, ChainType::SIGNET}) {
         BOOST_TEST_CONTEXT(ChainTypeToString(chain))
         {
             const auto& pos{CreateChainParams(*m_node.args, chain)->GetConsensus().pos};
@@ -188,6 +189,10 @@ BOOST_AUTO_TEST_CASE(pos_params)
     }
     const auto& reg_pos{CreateChainParams(*m_node.args, ChainType::REGTEST)->GetConsensus().pos};
     BOOST_CHECK(reg_pos.pos_no_retargeting);
+    BOOST_CHECK_EQUAL(reg_pos.PowReward(), 50 * COIN);
+    BOOST_CHECK_EQUAL(reg_pos.PosBaseReward(), COIN);
+    BOOST_CHECK_EQUAL(reg_pos.stake_min_depth, 2);
+    BOOST_CHECK_EQUAL(reg_pos.max_reorg_depth, 0);
     BOOST_CHECK_EQUAL(reg_pos.stake_timestamp_granularity.count(), 1);
 }
 

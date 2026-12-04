@@ -5,9 +5,8 @@ v32.1. It turns the decisions in `doc/deeponion-porting-plan.md` (section 2, dec
 section 4) into exact rules. Phases 2 to 4 of the plan implement it.
 
 Status of each section:
-- **Implemented**: in the code on this branch, with tests.
-- **Decided**: settled in the porting plan, not implemented yet.
-- **Proposed**: a detail the plan leaves open. Review before the phase that implements it.
+- **Implemented**: in the code on this branch, with tests (sections 2 and 3).
+- **Decided**: settled in the porting plan, not implemented yet (section 3.8).
 
 Amounts are in satoshis (1 ONION = 10^8 sat). `H(x)` is SHA256d. `||` is byte concatenation in
 Bitcoin's serialization format (little-endian integers, `uint256` as 32 bytes).
@@ -80,38 +79,48 @@ fields:
 | `nStakeModifier` | `uint256` | every block | stake modifier after this block (section 3.2) |
 | `prevoutStake` | `COutPoint` | PoS blocks | the kernel input (`vtx[1].vin[0].prevout`) |
 
-Whether a block is PoS is read from `nVersion`. Phase 3 sets these fields when a block is
-accepted; until then they are null.
+Whether a block is PoS is read from `nVersion`. Both fields are set when the block is connected
+(`ConnectBlock`), and shown by `getblockheader` / `getblock` as `stakemodifier` and
+`prevoutstake`, with `proofofstake`.
 
-### 2.6 Phase 2 behaviour
+### 2.6 Headers
 
-Until the PoS rules of Phase 3 exist, a header with the PoS bit is invalid: block and header
-validation reject it with `bad-pos-not-enabled`, and peers sending one are treated like peers
-sending a header with invalid proof of work.
+A PoS header carries no proof of work: `CheckHeaderProof` accepts it whatever its hash, and its
+proof (kernel and signature) is checked with the block (section 3). Its `nBits` must still be the
+PoS target of section 3.7 (`bad-diffbits`).
 
-## 3. Proof of stake (Phase 3)
+## 3. Proof of stake (implemented in Phase 3)
 
-### 3.1 Phases of the chain (decided)
+Code: `src/pos/` (`difficulty`, `kernel`, `reward`, `stake`, `sign`, `header`), called from
+`validation.cpp`, `pow.cpp` and `coins.cpp`. Tests: `src/test/deeponion_pos_tests.cpp` and
+`test/functional/deeponion_pos.py`; `test/functional/test_framework/pos.py` builds PoS blocks.
+
+### 3.1 Phases of the chain
 
 | Heights | Valid blocks |
 |---|---|
 | 1 to `pow_last_height` (mainnet 20,160) | PoW. PoS as well, once coins have reached the minimum stake depth (overlap). |
-| above `pow_last_height` | PoS only. |
+| above `pow_last_height` | PoS only (`bad-pow-height`). |
 
 Per-network values are in `Consensus::Params::pos` (`src/pos/params.h`).
 
-### 3.2 Stake modifier (decided: modifier v2)
+Regtest keeps Bitcoin's PoW schedule so upstream tests run unchanged: 50 coins halving every 150
+blocks, `pow_last_height` 1,000,000, a PoS reward of 1 coin, `stake_min_depth` 2, a PoS target
+fixed at its limit, no reorg limit and a 2 hour future limit. The debug options
+`-powlastheight`, `-maxreorgdepth` and `-maxfutureblocktime` override these on regtest.
+
+### 3.2 Stake modifier (modifier v2)
 
 ```
 modifier(genesis) = 0
 modifier(b) = H(modifier(prev(b)) || x(b))
 ```
 
-- PoS block: `x(b)` = the kernel prevout's txid (decided).
-- PoW block: `x(b)` = the block ID (**proposed**: gives the modifier entropy during the PoW phase
-  instead of leaving it at 0).
+- PoS block: `x(b)` = the kernel prevout's txid. It does not depend on the block's time, so a
+  staker cannot grind the modifier.
+- PoW block: `x(b)` = the block ID, which gives the modifier entropy during the PoW phase.
 
-### 3.3 Kernel (decided: amount weighting, 16 s mask; formula proposed)
+### 3.3 Kernel
 
 A PoS block at height `h` with time `t`, whose kernel input (`vtx[1].vin[0]`) spends output
 `prevout` of value `v`, confirmed in block `c` at height `h_c`:
@@ -121,36 +130,51 @@ kernel = H(modifier(prev) || prevout.hash || prevout.n || t)
 valid if  UintToArith256(kernel) / v <= target(nBits)        (integer division)
 ```
 
-- `v >= min_stake_amount` (mainnet 1 ONION).
-- `h - h_c >= stake_min_depth` (mainnet 1,440).
-- `t % stake_timestamp_granularity == 0` (mainnet 16 s, regtest 1 s).
-- `t > median time past` (Bitcoin's rule) and `t <= now + max_future_block_time` (mainnet 120 s).
+- The kernel input is unspent (`bad-cs-kernel-missing`).
+- `v >= min_stake_amount` (mainnet 1 ONION; `bad-cs-kernel-amount`).
+- `h - h_c >= stake_min_depth` (mainnet 1,440, regtest 2; `bad-cs-kernel-depth`).
+- The kernel meets the target (`bad-cs-kernel`). The target must not exceed `pos_limit`.
+- `t % stake_timestamp_granularity == 0` (mainnet 16 s, regtest 1 s; `bad-pos-time-mask`).
+- `t > median time past` (Bitcoin's rule) and `t <= now + max_future_block_time` (mainnet 120 s,
+  for PoW and PoS blocks; `time-too-new`).
 - There is no coin age and no maximum age.
+
+The kernel is checked in `ConnectBlock`, and also before the block is stored when it extends the
+active tip (`AcceptBlock`), so a peer cannot fill the disk with unstaked blocks on the tip.
 
 Dividing the hash by the amount (instead of multiplying the target) avoids overflow and is the
 exact rule.
 
-### 3.4 Coinstake (decided)
+### 3.4 Coinstake
 
-- `vtx[1]` of a PoS block, exactly one per block. Never accepted into the mempool.
-- Shape: at least one input; at least two outputs; `vout[0]` is empty (value 0, empty script),
-  which marks it as a coinstake.
-- It pays the staked value back to the kernel input's own script (required for cold staking).
-- Its outputs mature like coinbase outputs (`maturity`, mainnet 100 blocks).
-- The coinbase of a PoS block pays 0 in every output and carries the witness commitment.
-- Reward: the coinbase (PoW) or the coinstake (PoS) may claim at most `reward(h) + fees`
-  (section 3.6).
+- Shape (`CTransaction::IsCoinStake`): at least one input, the first not null; at least two
+  outputs; `vout[0]` is empty (value 0, empty script), which marks it as a coinstake.
+- It is `vtx[1]` of a PoS block, exactly one per block, and nowhere else, in PoS or PoW blocks
+  (`bad-cs-missing`, `bad-cs-position`). Never accepted into the mempool (`coinstake`).
+- Every input spends an output with the kernel input's script (`bad-cs-input-script`), and every
+  output after `vout[0]` pays that script (`bad-cs-output-script`), as cold staking requires.
+- The kernel script is P2PK, P2PKH or P2WPKH (`bad-cs-script-type`); Phase 4 adds cold staking.
+- Its outputs mature like coinbase outputs (`maturity`, mainnet 100 blocks): the UTXO set flags
+  them as coinbase. The empty `vout[0]` is not added to the UTXO set.
+- The coinbase of a PoS block pays 0 in every output (`bad-cb-pos-value`) and carries the witness
+  commitment.
+- Reward: the coinbase (PoW) or the coinstake (PoS, its outputs minus its inputs) may claim at
+  most `reward(h) + fees` (section 3.6; `bad-cb-amount`, `bad-cs-amount`).
 
-### 3.5 Block signature (decided)
+### 3.5 Block signature
 
-- `vchBlockSig` is an ECDSA signature over the block ID, low-S and strict DER.
-- The key is the one the coinstake's kernel output pays to (decided); for a cold-staking output
-  (section 3.8) the staker key.
-- Output types the key is taken from (**proposed**): P2PK, P2PKH and P2WPKH, plus the cold-staking
-  output. Master accepts only P2PK.
+- `vchBlockSig` is a 65-byte compact recoverable ECDSA signature (as `signmessage`) over the
+  block ID. The node recovers the public key from it.
+- The recovered key must be the one `vtx[1].vout[1]` pays to: the key itself for P2PK, its
+  hash for P2PKH and P2WPKH (uncompressed keys only with P2PK and P2PKH). Phase 4 adds the
+  cold-staking output, signed by the staker key. Master accepts only P2PK.
+- A bad signature is `bad-blk-signature` with the result `BLOCK_MUTATED`: the block ID does not
+  commit to the signature, so, like a malleated witness, it does not mark the block invalid. A
+  peer relaying it in a block message is disconnected; after a compact block the node fetches
+  the full block.
 - PoW blocks have no signature (the field is absent, see 2.2).
 
-### 3.6 Rewards (decided)
+### 3.6 Rewards
 
 As in section 4, item 10 of the plan:
 - PoW, `h <= pow_last_height`: `Rw = floor(5M ONION / pow_last_height)`.
@@ -158,15 +182,22 @@ As in section 4, item 10 of the plan:
   overlap a PoS block earns `R0`.
 - `MAX_MONEY` = 25M ONION. A unit test sums the maximum reward at every height and checks the cap.
 
-### 3.7 Difficulty (proposed)
+### 3.7 Difficulty
 
-- PoW and PoS targets are retargeted separately, each from the previous block of the same kind.
-- Proposed formula, per block (Peercoin's, as on master):
-  `target = prev_target * ((N - 1) * T + 2 * actual) / ((N + 1) * T)`, where `T` is the target
-  spacing of the kind, `actual` is the time between the last two blocks of that kind and `N` is
-  the averaging window in blocks. Bounded by `powLimit` (PoW) and a PoS limit.
-- Regtest: `pos_no_retargeting` keeps the PoS target at its limit.
-- BIP94 and the 120 s future limit are checked against both kinds.
+PoW and PoS targets are retargeted separately (`src/pos/difficulty.cpp`).
+
+- PoS, per block (Peercoin's, as on master):
+  `target = prev_target * ((N - 1) * T + 2 * actual) / ((N + 1) * T)`, where `prev_target` and
+  `actual` (the time between them) come from the last two PoS blocks, `T` is
+  `pos_target_spacing` (60 s) and `N` is `pos_retarget_window` (20). `actual` is at most
+  `N * T` (a negative value counts as `T`), and the result at most `pos_limit`
+  (mainnet `00000000ffff...`). The first two PoS blocks use `pos_limit`.
+- PoW: Bitcoin's retarget every 2016 blocks with BIP94, at a 60 s spacing
+  (`nPowTargetTimespan` 2016 minutes). Between retargets a PoW block takes the `nBits` of the
+  last PoW block, and the retarget starts from the last PoW block at or before the window's
+  first block, so PoS blocks never set the PoW target. Regtest keeps Bitcoin's code
+  (`fPowNoRetargeting`).
+- Regtest: `pos_no_retargeting` keeps the PoS target at its limit (`0x207fffff`).
 
 ### 3.8 Cold staking (decided: taproot script path; details in Phase 4)
 
@@ -174,9 +205,15 @@ The owner spends through the taproot key path. A script leaf holding the staker 
 spent in a coinstake that pays the same output script back. The exact leaf script is specified
 with Phase 4.
 
-### 3.9 Reorgs and headers (decided)
+### 3.9 Reorgs and headers
 
-- Maximum reorg depth: 500 blocks (mainnet). Deeper reorgs are refused.
-- PoS headers are accepted only near the active tip or from peers that have delivered valid
-  blocks. Kernel and block signature are checked before a PoS block is stored. Unconnected
-  headers and blocks per peer are limited.
+- Maximum reorg depth: `max_reorg_depth` (mainnet 500; 0 disables it, as on regtest). A header
+  whose fork point is deeper than that below the active tip is invalid (`bad-fork-too-deep`).
+- A PoS block's signature is checked whenever its block is (`CheckBlock`), and its kernel before
+  it is stored if it extends the active tip (section 3.3).
+
+Not implemented yet (hardening before the testnet launch, Phase 5): the per-peer limits on unconnected PoS headers and
+blocks, a set of seen kernels to drop duplicate stakes cheaply, and accepting PoS headers only
+near the tip or from peers that delivered valid blocks. Until then a peer can make a node store
+PoS headers that carry no proof, which costs it nothing; the reorg limit bounds how far back they
+can fork.

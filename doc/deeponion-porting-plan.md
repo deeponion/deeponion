@@ -390,10 +390,10 @@ tests.
   - `src/pos/header.{h,cpp}`: `GetPoWHash`, `CheckHeaderProof` (used by header and block checks,
     headers presync, block index loading and `ReadBlock`) and `VersionBitsVersion`.
   - Block index: `nStakeModifier` (every block) and `prevoutStake` (PoS blocks). Phase 3 fills them.
-  - Until Phase 3, PoS headers and blocks are rejected (`bad-pos-not-enabled`).
+  - Until Phase 3, PoS headers and blocks were rejected (`bad-pos-not-enabled`).
   - New tests: `src/test/deeponion_block_format_tests.cpp`, `test/functional/deeponion_block_format.py`.
 
-### Phase 3: consensus
+### Phase 3: consensus (done)
 - Separate PoW/PoS difficulty, rewards (decision 4), coinstake structure checks, block signature,
   stake modifier, kernel check (port `master:src/pos.cpp` into `src/pos/` with hooks per section 4,
   item 13, without node globals such as `GetAdjustedTime`, which Bitcoin 32 no longer has).
@@ -403,6 +403,41 @@ tests.
 - Signet block-solution check working with PoS blocks (custom signets only).
 - Exit check: a regtest network of several nodes mines PoW blocks, then stakes PoS blocks, and
   all nodes agree. Reorgs across PoW/PoS blocks are handled.
+
+- Done notes:
+  - The rules are section 3 of `doc/deeponion-consensus-spec.md`, now implemented; its proposals
+    were taken as written, except that the block signature is a 65-byte compact recoverable
+    signature (the key is recovered, then matched against P2PK, P2PKH or P2WPKH).
+  - Code: `src/pos/{difficulty,kernel,reward,stake,sign}.{h,cpp}` plus hooks in `validation.cpp`
+    (mempool, `CheckBlock`, `ContextualCheckBlockHeader`, `AcceptBlock`, `ConnectBlock`,
+    `DisconnectBlock`, `GetBlockSubsidy`), `pow.cpp`, `coins.cpp`, `core_io.cpp` and
+    `index/coinstatsindex.cpp` (which must treat coinstakes as `AddCoins` does and count the PoS
+    reward as the block's subsidy, or its MuHash diverges and it asserts on the first PoS block).
+    `pos/sign` is not in the kernel library.
+  - `MAX_MONEY` is 25M (C++, Python framework and the IPC `maxMoney` constant).
+  - PoW keeps Bitcoin's 2016-block retarget with BIP94, at 60 s blocks, reading only PoW blocks'
+    `nBits`; `pow_tests` checks Bitcoin's vectors with Bitcoin's spacing.
+  - A bad block signature is `BLOCK_MUTATED`: the hash does not commit to it, so it must never
+    mark a block invalid.
+  - Regtest keeps Bitcoin's PoW schedule (50 coins, halving every 150 blocks) and moves the end of
+    PoW to height 1,000,000, so upstream tests are unchanged. `-powlastheight`, `-maxreorgdepth`
+    and `-maxfutureblocktime` (regtest, debug options) test the mainnet rules.
+  - RPC: `getblockheader` / `getblock` show `proofofstake`, `stakemodifier` and `prevoutstake`;
+    a coinstake has no `fee`.
+  - Upstream test changes: subsidy tests (`validation_tests`), `miner_tests` (new nonces for the
+    new coinbase value; the PoW phase ends at 20,160 instead of halving at 210,000), the stale
+    tip test steps past the 10-minute check interval, and the over-`MAX_MONEY` vectors in
+    `tx_invalid.json` and `rpc_psbt.py` use 25M / 26M. The `getchainparams-*.json` fixtures were
+    regenerated (60 s spacing).
+  - Phase 2 tests now check that PoS headers pass without proof of work and that a staked block
+    relays as a compact block, and that a forged signature does not poison the block.
+  - New tests: `src/test/deeponion_pos_tests.cpp`, `test/functional/deeponion_pos.py` and the
+    `test_framework/pos.py` staking helpers (`Staker`).
+  - Not done yet, deferred to before the testnet launch (Phase 5): per-peer limits on unconnected
+    PoS headers, a seen-kernel set, and accepting PoS headers only near the tip (spec 3.9);
+    signet block solutions are untested with PoS blocks; assumeutxo snapshots would need the
+    stake modifier; headers presync and `PermittedDifficultyTransition` know nothing about PoS
+    (minimum chain work is 0 until launch); `mining_mainnet` is still skipped.
 
 ### Phase 4: wallet and staking
 - Cold staking (section 4, item 9): output type or taproot script path, wallet support for staker
@@ -415,6 +450,7 @@ tests.
 
 ### Phase 5: networking and launch
 - Tor stays deferred (decision 7). DNS and onion seeds.
+- PoS header hardening left from Phase 3 (spec 3.9), signet with PoS blocks, `mining_mainnet`.
 - Testnet launch, then mainnet genesis.
 
 ### Phase 6: GUI

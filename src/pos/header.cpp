@@ -25,11 +25,23 @@ bool CheckHeaderProof(const CBlockHeader& header, const Consensus::Params& param
 
 bool CheckHeaderProof(const CBlockHeader& header, const Consensus::Params& params, BlockValidationState& state)
 {
-    if (header.IsProofOfStake()) {
-        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-pos-not-enabled", "proof-of-stake blocks are not valid yet");
-    }
+    if (header.IsProofOfStake()) return true;
     if (!CheckProofOfWork(GetPoWHash(header), header.nBits, params)) {
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "high-hash", "proof of work failed");
+    }
+    return true;
+}
+
+bool ContextualCheckHeader(const CBlockHeader& header, int height, int fork_depth, const Consensus::Params& params, BlockValidationState& state)
+{
+    if (!header.IsProofOfStake() && height > params.pos.pow_last_height) {
+        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-pow-height", "proof-of-work block after the PoW phase");
+    }
+    if (header.IsProofOfStake() && header.nTime % params.pos.stake_timestamp_granularity.count() != 0) {
+        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-pos-time-mask", "PoS block timestamp not on the stake granularity");
+    }
+    if (params.pos.max_reorg_depth > 0 && fork_depth > params.pos.max_reorg_depth) {
+        return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-fork-too-deep", "fork deeper than the maximum reorg depth");
     }
     return true;
 }

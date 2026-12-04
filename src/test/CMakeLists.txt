@@ -44,6 +44,7 @@ add_executable(test_bitcoin
   dbwrapper_tests.cpp
   deeponion_block_format_tests.cpp
   deeponion_chainparams_tests.cpp
+  deeponion_pos_tests.cpp
   denialofservice_tests.cpp
   descriptor_tests.cpp
   disconnected_transactions.cpp

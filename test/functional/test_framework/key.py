@@ -188,6 +188,25 @@ class ECKey:
         sb = s.to_bytes((s.bit_length() + 8) // 8, 'big')
         return b'\x30' + bytes([4 + len(rb) + len(sb), 2, len(rb)]) + rb + bytes([2, len(sb)]) + sb
 
+    def sign_compact(self, msg):
+        """DeepOnion: 65-byte compact (recoverable) ECDSA signature, as
+        CKey::SignCompact: header byte 27 + recid (+4 if compressed), r, s."""
+        assert self.valid
+        z = int.from_bytes(msg, 'big')
+        while True:
+            k = random.randrange(1, ORDER)
+            R = k * secp256k1.G
+            r = int(R.x) % ORDER
+            s = (pow(k, -1, ORDER) * (z + self.secret * r)) % ORDER
+            if r == 0 or s == 0:
+                continue
+            recid = (int(R.y) & 1) | (2 if int(R.x) >= ORDER else 0)
+            if s > secp256k1.GE.ORDER_HALF:
+                s = ORDER - s
+                recid ^= 1
+            header = 27 + recid + (4 if self.compressed else 0)
+            return bytes([header]) + r.to_bytes(32, 'big') + s.to_bytes(32, 'big')
+
 def compute_xonly_pubkey(key):
     """Compute an x-only (32 byte) public key from a (32 byte) private key.
 

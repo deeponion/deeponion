@@ -349,6 +349,14 @@ public:
         return (vin.size() == 1 && vin[0].prevout.IsNull());
     }
 
+    /** DeepOnion: a coinstake spends at least one input and has at least two
+     *  outputs, the first of them empty (value 0, empty script). */
+    bool IsCoinStake() const
+    {
+        return !vin.empty() && !vin[0].prevout.IsNull() && vout.size() >= 2 &&
+               vout[0].nValue == 0 && vout[0].scriptPubKey.empty();
+    }
+
     bool Equals(const CTransaction& other, const EqualsOptions opts = {}) const
     {
         return nLockTime == other.nLockTime &&

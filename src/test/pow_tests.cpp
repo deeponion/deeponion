@@ -17,12 +17,15 @@ BOOST_FIXTURE_TEST_SUITE(pow_tests, BasicTestingSetup)
 // DeepOnion: the retarget vectors below are real Bitcoin mainnet blocks. Check
 // them against the mainnet consensus params with Bitcoin's PoW limit and
 // without BIP94 (which DeepOnion enforces on every network) so they keep
-// testing the retarget arithmetic itself.
+// testing the retarget arithmetic itself, with Bitcoin's block spacing.
 static Consensus::Params BitcoinRetargetParams(const ArgsManager& args)
 {
     Consensus::Params params{CreateChainParams(args, ChainType::MAIN)->GetConsensus()};
     params.powLimit = uint256{"00000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffff"};
     params.enforce_BIP94 = false;
+    // DeepOnion: Bitcoin's 10-minute spacing and two-week window (DeepOnion: 60 s, 2016 minutes)
+    params.nPowTargetSpacing = 10 * 60;
+    params.nPowTargetTimespan = 14 * 24 * 60 * 60;
     return params;
 }
 

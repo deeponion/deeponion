@@ -37,6 +37,9 @@
 #include <policy/settings.h>
 #include <policy/truc_policy.h>
 #include <pos/header.h>
+#include <pos/kernel.h>
+#include <pos/reward.h>
+#include <pos/stake.h>
 #include <pow.h>
 #include <primitives/block.h>
 #include <primitives/transaction.h>
@@ -800,6 +803,10 @@ bool MemPoolAccept::PreChecks(ATMPArgs& args, Workspace& ws)
     // Coinbase is only valid in a block, not as a loose transaction
     if (tx.IsCoinBase())
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "coinbase");
+
+    // DeepOnion: so is a coinstake
+    if (tx.IsCoinStake())
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "coinstake");
 
     // Rather not work on nonstandard transactions (unless -testnet/-regtest)
     std::string reason;
@@ -1833,15 +1840,8 @@ PackageMempoolAcceptResult ProcessNewPackage(Chainstate& active_chainstate, CTxM
 
 CAmount GetBlockSubsidy(int nHeight, const Consensus::Params& consensusParams)
 {
-    int halvings = nHeight / consensusParams.nSubsidyHalvingInterval;
-    // Force block reward to zero when right shift is undefined.
-    if (halvings >= 64)
-        return 0;
-
-    CAmount nSubsidy = 50 * COIN;
-    // Subsidy is cut in half every 210,000 blocks which will occur approximately every 4 years.
-    nSubsidy >>= halvings;
-    return nSubsidy;
+    // DeepOnion: proof-of-work reward schedule (src/pos/reward.cpp)
+    return pos::GetPoWReward(nHeight, consensusParams);
 }
 
 CoinsViews::CoinsViews(DBParams db_params, CoinsViewOptions options)
@@ -2196,11 +2196,15 @@ DisconnectResult Chainstate::DisconnectBlock(const CBlock& block, const CBlockIn
     for (int i = block.vtx.size() - 1; i >= 0; i--) {
         const CTransaction &tx = *(block.vtx[i]);
         Txid hash = tx.GetHash();
-        bool is_coinbase = tx.IsCoinBase();
+        // DeepOnion: coinstake outputs are flagged like coinbase outputs, and its
+        // empty marker output never enters the UTXO set
+        const bool is_coinstake{tx.IsCoinStake()};
+        bool is_coinbase = tx.IsCoinBase() || is_coinstake;
 
         // Check that all outputs are available and match the outputs in the block itself
         // exactly.
         for (size_t o = 0; o < tx.vout.size(); o++) {
+            if (is_coinstake && o == 0) continue;
             if (!tx.vout[o].scriptPubKey.IsUnspendable()) {
                 COutPoint out(hash, o);
                 Coin coin;
@@ -2411,6 +2415,13 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
     std::optional<CCheckQueueControl<CScriptCheck>> control;
     if (auto& queue = m_chainman.GetCheckQueue(); queue.HasThreads() && fScriptChecks) control.emplace(queue);
 
+    // DeepOnion: kernel of a PoS block, against the coins before the block
+    if (!pos::CheckProofOfStake(block, pindex->pprev, view, params.GetConsensus(), state)) {
+        LogInfo("Block validation error: %s", state.ToString());
+        return false;
+    }
+    CAmount stake_value_in{0};
+
     std::vector<int> prevheights;
     CAmount nFees = 0;
     int nInputs = 0;
@@ -2427,7 +2438,10 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
         {
             CAmount txfee = 0;
             TxValidationState tx_state;
-            if (!Consensus::CheckTxInputs(tx, tx_state, view, pindex->nHeight, txfee)) {
+            // DeepOnion: the coinstake creates the stake reward, so its outputs exceed its inputs
+            const bool is_coinstake{i == 1 && block.IsProofOfStake()};
+            if (is_coinstake ? !pos::CheckCoinStake(tx, tx_state, view, pindex->nHeight, stake_value_in) :
+                               !Consensus::CheckTxInputs(tx, tx_state, view, pindex->nHeight, txfee)) {
                 // Any transaction validation failure in ConnectBlock is a block consensus failure
                 state.Invalid(BlockValidationResult::BLOCK_CONSENSUS,
                               tx_state.GetRejectReason(),
@@ -2507,6 +2521,15 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
         state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cb-amount",
                       strprintf("coinbase pays too much (actual=%d vs limit=%d)", block.vtx[0]->GetValueOut(), blockReward));
     }
+    // DeepOnion: the coinstake may claim the PoS reward plus the block's fees
+    if (block.IsProofOfStake() && state.IsValid()) {
+        const CAmount stake_reward{block.vtx[1]->GetValueOut() - stake_value_in};
+        const CAmount stake_limit{nFees + pos::GetPoSReward(pindex->nHeight, params.GetConsensus())};
+        if (stake_reward > stake_limit) {
+            state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-cs-amount",
+                          strprintf("coinstake pays too much (actual=%d vs limit=%d)", stake_reward, stake_limit));
+        }
+    }
     if (control) {
         auto parallel_result = control->Complete();
         if (parallel_result.has_value() && state.IsValid()) {
@@ -2528,6 +2551,12 @@ bool Chainstate::ConnectBlock(const CBlock& block, BlockValidationState& state, 
     if (fJustCheck) {
         return true;
     }
+
+    // DeepOnion: stake modifier and kernel input of this block, for the kernels
+    // of later blocks (spec section 3.2)
+    pindex->nStakeModifier = pos::ComputeStakeModifier(pindex->pprev->nStakeModifier, block);
+    if (block.IsProofOfStake()) pindex->prevoutStake = block.vtx[1]->vin[0].prevout;
+    m_blockman.m_dirty_blockindex.insert(pindex);
 
     if (!m_blockman.WriteBlockUndo(blockundo, state, *pindex)) {
         return false;
@@ -3881,6 +3910,11 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, const Consensu
     if (nSigOps * WITNESS_SCALE_FACTOR > MAX_BLOCK_SIGOPS_COST)
         return state.Invalid(BlockValidationResult::BLOCK_CONSENSUS, "bad-blk-sigops", "out-of-bounds SigOpCount");
 
+    // DeepOnion: coinstake and block signature (the signature stands in for
+    // proof of work, so it is checked with it)
+    if (!pos::CheckBlock(block, state, /*check_signature=*/fCheckPOW))
+        return false;
+
     if (fCheckPOW && fCheckMerkleRoot)
         block.fChecked = true;
 
@@ -3990,6 +4024,12 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
 
     // Check proof of work
     const Consensus::Params& consensusParams = chainman.GetConsensus();
+
+    // DeepOnion: PoW phase, PoS timestamps and maximum reorg depth (src/pos/header.cpp)
+    const CBlockIndex* tip{chainman.ActiveTip()};
+    const int fork_depth{tip ? tip->nHeight - chainman.ActiveChain().FindFork(*pindexPrev)->nHeight : 0};
+    if (!pos::ContextualCheckHeader(block, nHeight, fork_depth, consensusParams, state)) return false;
+
     if (block.nBits != GetNextWorkRequired(pindexPrev, &block, consensusParams))
         return state.Invalid(BlockValidationResult::BLOCK_INVALID_HEADER, "bad-diffbits", "incorrect proof of work");
 
@@ -4010,7 +4050,7 @@ static bool ContextualCheckBlockHeader(const CBlockHeader& block, BlockValidatio
     }
 
     // Check timestamp
-    if (block.Time() > NodeClock::now() + std::chrono::seconds{MAX_FUTURE_BLOCK_TIME}) {
+    if (block.Time() > NodeClock::now() + consensusParams.pos.max_future_block_time) { // DeepOnion: per-network limit
         return state.Invalid(BlockValidationResult::BLOCK_TIME_FUTURE, "time-too-new", "block timestamp too far in the future");
     }
 
@@ -4252,8 +4292,12 @@ bool ChainstateManager::AcceptBlock(const std::shared_ptr<const CBlock>& pblock,
 
     const CChainParams& params{GetParams()};
 
+    // DeepOnion: check the kernel before storing a PoS block that extends the
+    // active tip (other PoS blocks are checked when connected)
     if (!CheckBlock(block, state, params.GetConsensus()) ||
-        !ContextualCheckBlock(block, state, *this, pindex->pprev)) {
+        !ContextualCheckBlock(block, state, *this, pindex->pprev) ||
+        (block.IsProofOfStake() && pindex->pprev == ActiveTip() &&
+         !pos::CheckProofOfStake(block, pindex->pprev, ActiveChainstate().CoinsTip(), params.GetConsensus(), state))) {
         if (Assume(state.IsInvalid())) {
             ActiveChainstate().InvalidBlockFound(pindex, state);
         }

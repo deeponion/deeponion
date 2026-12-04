@@ -42,28 +42,40 @@ static void TestBlockSubsidyHalvings(int nSubsidyHalvingInterval)
 {
     Consensus::Params consensusParams;
     consensusParams.nSubsidyHalvingInterval = nSubsidyHalvingInterval;
+    // DeepOnion: the PoW reward comes from the PoS params; give it Bitcoin's 50 coins
+    consensusParams.pos.pow_last_height = 1'000'000;
+    consensusParams.pos.pow_phase_supply = CAmount{consensusParams.pos.pow_last_height} * 50 * COIN;
     TestBlockSubsidyHalvings(consensusParams);
 }
 
 BOOST_AUTO_TEST_CASE(block_subsidy_test)
 {
-    const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
-    TestBlockSubsidyHalvings(chainParams->GetConsensus()); // As in main
+    // DeepOnion: regtest keeps Bitcoin's halving schedule; mainnet's flat PoW
+    // phase is tested in subsidy_limit_test.
+    const auto chainParams = CreateChainParams(*m_node.args, ChainType::REGTEST);
+    TestBlockSubsidyHalvings(chainParams->GetConsensus()); // As in regtest
     TestBlockSubsidyHalvings(150); // As in regtest
     TestBlockSubsidyHalvings(1000); // Just another interval
 }
 
 BOOST_AUTO_TEST_CASE(subsidy_limit_test)
 {
+    // DeepOnion: mainnet PoW pays a flat reward up to pow_last_height, then nothing.
     const auto chainParams = CreateChainParams(*m_node.args, ChainType::MAIN);
+    const auto& consensus{chainParams->GetConsensus()};
+    const int last{consensus.pos.pow_last_height};
     CAmount nSum = 0;
-    for (int nHeight = 0; nHeight < 14000000; nHeight += 1000) {
-        CAmount nSubsidy = GetBlockSubsidy(nHeight, chainParams->GetConsensus());
-        BOOST_CHECK(nSubsidy <= 50 * COIN);
-        nSum += nSubsidy * 1000;
+    for (int nHeight = 1; nHeight <= last; ++nHeight) {
+        CAmount nSubsidy = GetBlockSubsidy(nHeight, consensus);
+        BOOST_CHECK_EQUAL(nSubsidy, CAmount{24'801'587'301});
+        nSum += nSubsidy;
         BOOST_CHECK(MoneyRange(nSum));
     }
-    BOOST_CHECK_EQUAL(nSum, CAmount{2099999997690000});
+    BOOST_CHECK_EQUAL(nSum, CAmount{499'999'999'988'160});
+    BOOST_CHECK_EQUAL(nSum, consensus.pos.PowPhaseTotal());
+    for (int nHeight : {last + 1, last + 2, 2 * last, 14'000'000}) {
+        BOOST_CHECK_EQUAL(GetBlockSubsidy(nHeight, consensus), 0);
+    }
 }
 
 BOOST_AUTO_TEST_CASE(signet_parse_tests)

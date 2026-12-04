@@ -131,7 +131,12 @@ add_library(bitcoin_common STATIC EXCLUDE_FROM_ALL
   outputtype.cpp
   policy/feerate.cpp
   policy/policy.cpp
+  pos/difficulty.cpp
   pos/header.cpp
+  pos/kernel.cpp
+  pos/reward.cpp
+  pos/sign.cpp
+  pos/stake.cpp
   pow.cpp
   protocol.cpp
   psbt.cpp

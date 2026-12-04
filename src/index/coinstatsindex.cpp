@@ -17,6 +17,7 @@
 #include <interfaces/chain.h>
 #include <interfaces/types.h>
 #include <kernel/coinstats.h>
+#include <pos/reward.h>
 #include <primitives/block.h>
 #include <primitives/transaction.h>
 #include <script/script.h>
@@ -107,7 +108,10 @@ CoinStatsIndex::CoinStatsIndex(std::unique_ptr<interfaces::Chain> chain, size_t 
 
 bool CoinStatsIndex::CustomAppend(const interfaces::BlockInfo& block)
 {
-    const CAmount block_subsidy{GetBlockSubsidy(block.height, Params().GetConsensus())};
+    // DeepOnion: a PoS block's reward is minted by its coinstake (its coinbase pays nothing)
+    const bool proof_of_stake{block.data && block.data->IsProofOfStake()};
+    const CAmount block_subsidy{proof_of_stake ? pos::GetPoSReward(block.height, Params().GetConsensus()) :
+                                                 GetBlockSubsidy(block.height, Params().GetConsensus())};
     m_total_subsidy += block_subsidy;
 
     // Ignore genesis block
@@ -124,10 +128,14 @@ bool CoinStatsIndex::CustomAppend(const interfaces::BlockInfo& block)
         for (size_t i = 0; i < block.data->vtx.size(); ++i) {
             const auto& tx{block.data->vtx.at(i)};
             const bool is_coinbase{tx->IsCoinBase()};
+            // DeepOnion: as AddCoins, coinstake outputs are flagged like coinbase
+            // outputs and the empty marker output is not a coin
+            const bool is_coinstake{tx->IsCoinStake()};
 
             for (uint32_t j = 0; j < tx->vout.size(); ++j) {
+                if (is_coinstake && j == 0) continue;
                 const CTxOut& out{tx->vout[j]};
-                const Coin coin{out, block.height, is_coinbase};
+                const Coin coin{out, block.height, is_coinbase || is_coinstake};
                 const COutPoint outpoint{tx->GetHash(), j};
 
                 // Skip unspendable coins
@@ -347,11 +355,13 @@ bool CoinStatsIndex::RevertBlock(const interfaces::BlockInfo& block)
     for (size_t i = 0; i < block.data->vtx.size(); ++i) {
         const auto& tx{block.data->vtx.at(i)};
         const bool is_coinbase{tx->IsCoinBase()};
+        const bool is_coinstake{tx->IsCoinStake()}; // DeepOnion: as in CustomAppend
 
         for (uint32_t j = 0; j < tx->vout.size(); ++j) {
+            if (is_coinstake && j == 0) continue;
             const CTxOut& out{tx->vout[j]};
             const COutPoint outpoint{tx->GetHash(), j};
-            const Coin coin{out, block.height, is_coinbase};
+            const Coin coin{out, block.height, is_coinbase || is_coinstake};
 
             if (!coin.out.scriptPubKey.IsUnspendable()) {
                 RemoveCoinHash(m_muhash, outpoint, coin);

@@ -155,6 +155,10 @@ public:
     struct RegTestOptions {
         DeploymentOptions dep_opts{};
         bool fastprune{false};
+        // DeepOnion: PoS test settings (doc/deeponion-porting-plan.md, section 4, item 14)
+        std::optional<int> pow_last_height{};
+        std::optional<int> max_reorg_depth{};
+        std::optional<int64_t> max_future_block_time{};
     };
 
     struct MainNetOptions {

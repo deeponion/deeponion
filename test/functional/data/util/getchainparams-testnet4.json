@@ -5,7 +5,7 @@
   "subsidy_halving_interval": 210000,
   "pow": {
     "limit": "000001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-    "target_spacing": 600,
+    "target_spacing": 60,
     "difficulty_retarget_interval": 2016,
     "mindiff_blocks": "no"
   },

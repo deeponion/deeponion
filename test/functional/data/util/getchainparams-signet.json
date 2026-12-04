@@ -8,7 +8,7 @@
   },
   "pow": {
     "limit": "00000377ae000000000000000000000000000000000000000000000000000000",
-    "target_spacing": 600,
+    "target_spacing": 60,
     "difficulty_retarget_interval": 2016,
     "mindiff_blocks": "no"
   },

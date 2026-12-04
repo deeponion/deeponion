@@ -1,0 +1,393 @@
+// Copyright (c) 2026 The DeepOnion developers
+// Distributed under the MIT software license, see the accompanying
+// file COPYING or https://opensource.org/license/mit/.
+
+// DeepOnion: proof-of-stake consensus rules (doc/deeponion-consensus-spec.md, section 3).
+// End-to-end staking, relay and reorgs are covered by test/functional/deeponion_pos.py.
+
+#include <arith_uint256.h>
+#include <chain.h>
+#include <chainparams.h>
+#include <consensus/amount.h>
+#include <consensus/validation.h>
+#include <key.h>
+#include <pos/difficulty.h>
+#include <pos/header.h>
+#include <pos/kernel.h>
+#include <pos/reward.h>
+#include <pos/sign.h>
+#include <pos/stake.h>
+#include <pow.h>
+#include <primitives/block.h>
+#include <primitives/transaction.h>
+#include <addresstype.h>
+#include <script/script.h>
+#include <script/solver.h>
+#include <test/util/common.h>
+#include <test/util/setup_common.h>
+#include <uint256.h>
+#include <util/chaintype.h>
+#include <util/strencodings.h>
+#include <versionbits.h>
+
+#include <boost/test/unit_test.hpp>
+
+#include <memory>
+#include <vector>
+
+namespace {
+
+const Consensus::Params& MainParams()
+{
+    static const auto params{CreateChainParams(ArgsManager{}, ChainType::MAIN)};
+    return params->GetConsensus();
+}
+
+CMutableTransaction Coinbase(CAmount value)
+{
+    CMutableTransaction tx;
+    tx.vin.resize(1);
+    tx.vin[0].prevout.SetNull();
+    tx.vin[0].scriptSig = CScript{} << 1 << OP_0;
+    tx.vout.resize(1);
+    tx.vout[0].nValue = value;
+    return tx;
+}
+
+CMutableTransaction Coinstake(const CScript& pay_to)
+{
+    CMutableTransaction tx;
+    tx.vin.emplace_back(COutPoint{Txid::FromUint256(uint256::ONE), 0});
+    tx.vout.resize(2);
+    tx.vout[0].SetNull();
+    tx.vout[0].nValue = 0;
+    tx.vout[1].nValue = 10 * COIN;
+    tx.vout[1].scriptPubKey = pay_to;
+    return tx;
+}
+
+CBlock PoSBlock(const CScript& pay_to)
+{
+    CBlock block;
+    block.nVersion = VERSIONBITS_TOP_BITS | BLOCK_VERSION_POS_BIT;
+    block.nTime = 1'800'000'000;
+    block.vtx.push_back(MakeTransactionRef(Coinbase(0)));
+    block.vtx.push_back(MakeTransactionRef(Coinstake(pay_to)));
+    return block;
+}
+
+/** A chain of block indexes, PoS where pos[i] is set, spaced spacing[i] seconds. */
+struct TestChain {
+    std::vector<std::unique_ptr<CBlockIndex>> blocks;
+
+    CBlockIndex* Add(bool pos, int64_t spacing, uint32_t nBits)
+    {
+        auto index{std::make_unique<CBlockIndex>()};
+        CBlockIndex* prev{blocks.empty() ? nullptr : blocks.back().get()};
+        index->pprev = prev;
+        index->nHeight = prev ? prev->nHeight + 1 : 0;
+        index->nTime = prev ? prev->nTime + spacing : 1'800'000'000;
+        index->nVersion = VERSIONBITS_TOP_BITS | (pos ? BLOCK_VERSION_POS_BIT : 0);
+        index->nBits = nBits;
+        index->BuildSkip();
+        blocks.push_back(std::move(index));
+        return blocks.back().get();
+    }
+};
+
+} // namespace
+
+BOOST_FIXTURE_TEST_SUITE(deeponion_pos_tests, BasicTestingSetup)
+
+BOOST_AUTO_TEST_CASE(rewards)
+{
+    const auto& params{MainParams()};
+    const int last{params.pos.pow_last_height};
+    const CAmount r0{params.pos.PosBaseReward()};
+    const int halving{params.pos.pos_halving_interval};
+
+    // PoW: flat up to the end of the PoW phase, then nothing.
+    BOOST_CHECK_EQUAL(pos::GetPoWReward(1, params), params.pos.PowReward());
+    BOOST_CHECK_EQUAL(pos::GetPoWReward(last, params), params.pos.PowReward());
+    BOOST_CHECK_EQUAL(pos::GetPoWReward(last + 1, params), 0);
+
+    // PoS: R0 during the PoW phase and its first halving interval, then halving.
+    BOOST_CHECK_EQUAL(pos::GetPoSReward(1, params), r0);
+    BOOST_CHECK_EQUAL(pos::GetPoSReward(last + 1, params), r0);
+    BOOST_CHECK_EQUAL(pos::GetPoSReward(last + halving, params), r0);
+    BOOST_CHECK_EQUAL(pos::GetPoSReward(last + halving + 1, params), r0 / 2);
+    BOOST_CHECK_EQUAL(pos::GetPoSReward(last + 2 * halving + 1, params), r0 / 4);
+    BOOST_CHECK_EQUAL(pos::GetPoSReward(last + 64 * halving + 1, params), 0);
+
+    // Every coin ever minted (PoW phase plus every PoS block) stays within MAX_MONEY.
+    CAmount total{params.pos.PowPhaseTotal()};
+    for (int h{0}; h < 64; ++h) {
+        total += pos::GetPoSReward(last + 1 + h * halving, params) * halving;
+    }
+    BOOST_CHECK_LE(total, MAX_MONEY);
+    BOOST_CHECK_GT(total, MAX_MONEY - COIN);
+}
+
+BOOST_AUTO_TEST_CASE(pos_difficulty)
+{
+    const auto& params{MainParams()};
+    const uint32_t limit{UintToArith256(params.pos.pos_limit).GetCompact()};
+    const int64_t spacing{params.pos.pos_target_spacing.count()};
+
+    TestChain chain;
+    chain.Add(/*pos=*/false, 0, 0x1e01ffff);
+    // The first two PoS blocks use the limit.
+    BOOST_CHECK_EQUAL(pos::GetNextPoSTarget(chain.blocks.back().get(), params), limit);
+    chain.Add(/*pos=*/true, spacing, limit);
+    BOOST_CHECK_EQUAL(pos::GetNextPoSTarget(chain.blocks.back().get(), params), limit);
+    chain.Add(/*pos=*/true, spacing, limit);
+
+    // On target: unchanged. PoW blocks in between are skipped.
+    const uint32_t mid{0x1c0fffff};
+    chain.Add(/*pos=*/true, spacing, mid);
+    chain.Add(/*pos=*/true, spacing, mid);
+    chain.Add(/*pos=*/false, 5, 0x1e01ffff);
+    BOOST_CHECK_EQUAL(pos::GetNextPoSTarget(chain.blocks.back().get(), params), mid);
+
+    // Fast blocks make it harder, slow blocks easier, both by at most one step.
+    arith_uint256 mid_target;
+    mid_target.SetCompact(mid);
+    chain.Add(/*pos=*/true, 1, mid);
+    arith_uint256 harder;
+    harder.SetCompact(pos::GetNextPoSTarget(chain.blocks.back().get(), params));
+    BOOST_CHECK(harder < mid_target);
+    chain.Add(/*pos=*/true, 1'000'000, mid);
+    arith_uint256 easier;
+    easier.SetCompact(pos::GetNextPoSTarget(chain.blocks.back().get(), params));
+    BOOST_CHECK(easier > mid_target);
+    // Clamped to window * spacing: ((N - 1) + 2N) / (N + 1) of the previous target.
+    const int64_t n{params.pos.pos_retarget_window};
+    arith_uint256 max_step{mid_target};
+    max_step *= static_cast<uint64_t>(3 * n - 1);
+    max_step /= static_cast<uint64_t>(n + 1);
+    BOOST_CHECK_EQUAL(easier.GetCompact(), max_step.GetCompact());
+
+    // Never easier than the limit.
+    chain.Add(/*pos=*/true, 1'000'000, limit);
+    BOOST_CHECK_EQUAL(pos::GetNextPoSTarget(chain.blocks.back().get(), params), limit);
+
+    // Regtest keeps the limit.
+    const auto regtest{CreateChainParams(ArgsManager{}, ChainType::REGTEST)};
+    const auto& reg{regtest->GetConsensus()};
+    BOOST_CHECK_EQUAL(pos::GetNextPoSTarget(chain.blocks.back().get(), reg), UintToArith256(reg.pos.pos_limit).GetCompact());
+}
+
+BOOST_AUTO_TEST_CASE(pow_difficulty_ignores_pos_blocks)
+{
+    const auto& params{MainParams()};
+    const int interval{static_cast<int>(params.DifficultyAdjustmentInterval())};
+    TestChain chain;
+    // (BIP94: the retarget starts from the first block of the window, here this one.)
+    chain.Add(/*pos=*/false, 0, 0x1d7fffff);
+    // A PoW block keeps the last PoW block's nBits, whatever the PoS blocks carry.
+    chain.Add(/*pos=*/false, 60, 0x1d7fffff);
+    chain.Add(/*pos=*/true, 60, 0x1c00ffff);
+    chain.Add(/*pos=*/true, 60, 0x1c00ffff);
+    BOOST_CHECK_EQUAL(pos::GetNextPoWTarget(chain.blocks.back().get(), params), 0x1d7fffffU);
+    CBlockHeader pow_header;
+    pow_header.nVersion = VERSIONBITS_TOP_BITS;
+    BOOST_CHECK_EQUAL(GetNextWorkRequired(chain.blocks.back().get(), &pow_header, params), 0x1d7fffffU);
+    CBlockHeader pos_header;
+    pos_header.nVersion = VERSIONBITS_TOP_BITS | BLOCK_VERSION_POS_BIT;
+    BOOST_CHECK_EQUAL(GetNextWorkRequired(chain.blocks.back().get(), &pos_header, params), 0x1c00ffffU);
+
+    // At the retarget, twice as slow as expected halves the difficulty.
+    while (chain.blocks.back()->nHeight < interval - 1) {
+        chain.Add(/*pos=*/false, 2 * params.nPowTargetSpacing, 0x1d7fffff);
+    }
+    // The first block's time is the start of the window: one block took no time.
+    arith_uint256 expected;
+    expected.SetCompact(0x1d7fffff);
+    expected *= static_cast<uint64_t>(chain.blocks.back()->GetBlockTime() - chain.blocks.front()->GetBlockTime());
+    expected /= static_cast<uint64_t>(params.nPowTargetTimespan);
+    BOOST_CHECK_EQUAL(pos::GetNextPoWTarget(chain.blocks.back().get(), params), expected.GetCompact());
+}
+
+BOOST_AUTO_TEST_CASE(modifier_and_kernel)
+{
+    const auto& params{MainParams()};
+    CKey key{GenerateRandomKey()};
+    const CScript script{GetScriptForRawPubKey(key.GetPubKey())};
+    CBlock pos_block{PoSBlock(script)};
+    CBlock pow_block{pos_block};
+    pow_block.nVersion = VERSIONBITS_TOP_BITS;
+
+    // PoS: the kernel's txid; PoW: the block hash. Chained through the previous modifier.
+    const uint256 prev{uint256::ONE};
+    BOOST_CHECK_EQUAL(pos::ComputeStakeModifier(prev, pos_block), (HashWriter{} << prev << uint256::ONE).GetHash());
+    BOOST_CHECK_EQUAL(pos::ComputeStakeModifier(prev, pow_block), (HashWriter{} << prev << pow_block.GetHash()).GetHash());
+    BOOST_CHECK(pos::ComputeStakeModifier(uint256::ZERO, pos_block) != pos::ComputeStakeModifier(prev, pos_block));
+    // A PoS block's modifier does not depend on its timestamp, so it cannot be ground.
+    CBlock later{pos_block};
+    later.nTime += 16;
+    BOOST_CHECK_EQUAL(pos::ComputeStakeModifier(prev, later), pos::ComputeStakeModifier(prev, pos_block));
+
+    // Kernel: H(modifier || prevout.hash || prevout.n || time).
+    const COutPoint prevout{Txid::FromUint256(uint256::ONE), 3};
+    const uint256 kernel{pos::ComputeKernelHash(prev, prevout, 1'800'000'000)};
+    BOOST_CHECK_EQUAL(kernel, (HashWriter{} << prev << prevout.hash << uint32_t{3} << uint32_t{1'800'000'000}).GetHash());
+    BOOST_CHECK(kernel != pos::ComputeKernelHash(prev, prevout, 1'800'000'016));
+
+    // The target scales with the amount staked: kernel / amount <= target.
+    const uint32_t limit{UintToArith256(params.pos.pos_limit).GetCompact()};
+    const uint256 small{ArithToUint256(arith_uint256{1} << 200)};
+    BOOST_CHECK(pos::CheckKernelTarget(small, 1, limit, params));
+    const uint256 big{ArithToUint256(arith_uint256{1} << 250)};
+    BOOST_CHECK(!pos::CheckKernelTarget(big, 1, limit, params));
+    BOOST_CHECK(pos::CheckKernelTarget(big, CAmount{1} << 40, limit, params));
+    BOOST_CHECK(!pos::CheckKernelTarget(small, 0, limit, params));
+    // A target above the limit, negative or overflowing never passes.
+    BOOST_CHECK(!pos::CheckKernelTarget(small, COIN, 0x207fffff, params));
+    BOOST_CHECK(!pos::CheckKernelTarget(small, COIN, 0x1d800000, params));
+    BOOST_CHECK(!pos::CheckKernelTarget(small, COIN, 0xff123456, params));
+}
+
+BOOST_AUTO_TEST_CASE(coinstake_shape)
+{
+    const CScript script{CScript{} << OP_TRUE};
+    BOOST_CHECK(CTransaction{Coinstake(script)}.IsCoinStake());
+    BOOST_CHECK(!CTransaction{Coinstake(script)}.IsCoinBase());
+    BOOST_CHECK(!CTransaction{Coinbase(COIN)}.IsCoinStake());
+
+    CMutableTransaction one_output{Coinstake(script)};
+    one_output.vout.resize(1);
+    BOOST_CHECK(!CTransaction{one_output}.IsCoinStake());
+    CMutableTransaction marker_value{Coinstake(script)};
+    marker_value.vout[0].nValue = 1;
+    BOOST_CHECK(!CTransaction{marker_value}.IsCoinStake());
+    CMutableTransaction marker_script{Coinstake(script)};
+    marker_script.vout[0].scriptPubKey = script;
+    BOOST_CHECK(!CTransaction{marker_script}.IsCoinStake());
+    CMutableTransaction no_inputs{Coinstake(script)};
+    no_inputs.vin.clear();
+    BOOST_CHECK(!CTransaction{no_inputs}.IsCoinStake());
+
+    BOOST_CHECK(pos::IsStakeScript(GetScriptForRawPubKey(GenerateRandomKey().GetPubKey())));
+    BOOST_CHECK(pos::IsStakeScript(GetScriptForDestination(PKHash{GenerateRandomKey().GetPubKey()})));
+    BOOST_CHECK(pos::IsStakeScript(GetScriptForDestination(WitnessV0KeyHash{GenerateRandomKey().GetPubKey()})));
+    BOOST_CHECK(!pos::IsStakeScript(GetScriptForDestination(WitnessV1Taproot{XOnlyPubKey{GenerateRandomKey().GetPubKey()}})));
+    BOOST_CHECK(!pos::IsStakeScript(GetScriptForDestination(ScriptHash{script})));
+    BOOST_CHECK(!pos::IsStakeScript(script));
+}
+
+BOOST_AUTO_TEST_CASE(block_signature)
+{
+    for (const bool compressed : {true, false}) {
+        CKey key;
+        key.MakeNewKey(compressed);
+        const CPubKey pubkey{key.GetPubKey()};
+        std::vector<CScript> scripts{GetScriptForRawPubKey(pubkey), GetScriptForDestination(PKHash{pubkey})};
+        if (compressed) scripts.push_back(GetScriptForDestination(WitnessV0KeyHash{pubkey}));
+        for (const CScript& script : scripts) {
+            BOOST_TEST_CONTEXT("compressed=" << compressed << " script=" << HexStr(script))
+            {
+                CBlock block{PoSBlock(script)};
+                BOOST_CHECK(!pos::CheckBlockSignature(block));
+                BOOST_CHECK(pos::SignBlock(block, key));
+                BOOST_CHECK_EQUAL(block.vchBlockSig.size(), CPubKey::COMPACT_SIGNATURE_SIZE);
+                BOOST_CHECK(pos::CheckBlockSignature(block));
+                BlockValidationState state;
+                BOOST_CHECK(pos::CheckBlock(block, state, /*check_signature=*/true));
+
+                // Another key, a changed header or a changed signature fail.
+                CBlock other{block};
+                BOOST_CHECK(pos::SignBlock(other, GenerateRandomKey()));
+                BOOST_CHECK(!pos::CheckBlockSignature(other));
+                CBlock changed{block};
+                changed.nNonce ^= 1;
+                BOOST_CHECK(!pos::CheckBlockSignature(changed));
+                CBlock flipped{block};
+                flipped.vchBlockSig[10] ^= 1;
+                BOOST_CHECK(!pos::CheckBlockSignature(flipped));
+                BlockValidationState bad_state;
+                BOOST_CHECK(!pos::CheckBlock(other, bad_state, /*check_signature=*/true));
+                BOOST_CHECK_EQUAL(bad_state.GetRejectReason(), "bad-blk-signature");
+                // The hash does not commit to the signature: never mark the block invalid.
+                BOOST_CHECK(bad_state.GetResult() == BlockValidationResult::BLOCK_MUTATED);
+                BlockValidationState unchecked;
+                BOOST_CHECK(pos::CheckBlock(other, unchecked, /*check_signature=*/false));
+            }
+        }
+    }
+
+    // Scripts that cannot sign a block.
+    CKey key{GenerateRandomKey()};
+    CBlock taproot{PoSBlock(GetScriptForDestination(WitnessV1Taproot{XOnlyPubKey{key.GetPubKey()}}))};
+    BOOST_CHECK(pos::SignBlock(taproot, key));
+    BOOST_CHECK(!pos::CheckBlockSignature(taproot));
+    // A PoW block has no signature to check.
+    CBlock pow{PoSBlock(GetScriptForRawPubKey(key.GetPubKey()))};
+    pow.nVersion = VERSIONBITS_TOP_BITS;
+    BOOST_CHECK(!pos::CheckBlockSignature(pow));
+}
+
+BOOST_AUTO_TEST_CASE(block_structure)
+{
+    const CKey key{GenerateRandomKey()};
+    const CScript script{GetScriptForRawPubKey(key.GetPubKey())};
+    auto check{[&](const CBlock& block) {
+        BlockValidationState state;
+        pos::CheckBlock(block, state, /*check_signature=*/false);
+        return state.IsValid() ? std::string{} : state.GetRejectReason();
+    }};
+
+    BOOST_CHECK_EQUAL(check(PoSBlock(script)), "");
+
+    CBlock no_coinstake{PoSBlock(script)};
+    no_coinstake.vtx.pop_back();
+    BOOST_CHECK_EQUAL(check(no_coinstake), "bad-cs-missing");
+
+    CBlock paid_coinbase{PoSBlock(script)};
+    paid_coinbase.vtx[0] = MakeTransactionRef(Coinbase(1));
+    BOOST_CHECK_EQUAL(check(paid_coinbase), "bad-cb-pos-value");
+
+    CBlock two_coinstakes{PoSBlock(script)};
+    two_coinstakes.vtx.push_back(two_coinstakes.vtx[1]);
+    BOOST_CHECK_EQUAL(check(two_coinstakes), "bad-cs-position");
+
+    // A PoW block may not carry a coinstake, and may pay its coinbase.
+    CBlock pow{PoSBlock(script)};
+    pow.nVersion = VERSIONBITS_TOP_BITS;
+    pow.vtx[0] = MakeTransactionRef(Coinbase(50 * COIN));
+    BOOST_CHECK_EQUAL(check(pow), "bad-cs-position");
+    pow.vtx.pop_back();
+    BOOST_CHECK_EQUAL(check(pow), "");
+}
+
+BOOST_AUTO_TEST_CASE(contextual_header)
+{
+    const auto& params{MainParams()};
+    const int last{params.pos.pow_last_height};
+    auto check{[&](bool pos, uint32_t time, int height, int fork_depth) {
+        CBlockHeader header;
+        header.nVersion = VERSIONBITS_TOP_BITS | (pos ? BLOCK_VERSION_POS_BIT : 0);
+        header.nTime = time;
+        BlockValidationState state;
+        pos::ContextualCheckHeader(header, height, fork_depth, params, state);
+        return state.IsValid() ? std::string{} : state.GetRejectReason();
+    }};
+
+    // PoW ends at pow_last_height; PoS is valid throughout.
+    BOOST_CHECK_EQUAL(check(false, 1'800'000'001, last, 0), "");
+    BOOST_CHECK_EQUAL(check(false, 1'800'000'001, last + 1, 0), "bad-pow-height");
+    BOOST_CHECK_EQUAL(check(true, 1'800'000'000, 1, 0), "");
+    BOOST_CHECK_EQUAL(check(true, 1'800'000'000, last + 1, 0), "");
+
+    // PoS timestamps are multiples of 16 seconds on mainnet.
+    BOOST_CHECK_EQUAL(1'800'000'000 % 16, 0);
+    BOOST_CHECK_EQUAL(check(true, 1'800'000'001, last + 1, 0), "bad-pos-time-mask");
+    BOOST_CHECK_EQUAL(check(true, 1'800'000'016, last + 1, 0), "");
+
+    // No fork deeper than max_reorg_depth.
+    const int depth{params.pos.max_reorg_depth};
+    BOOST_CHECK_EQUAL(check(true, 1'800'000'000, last + 1, depth), "");
+    BOOST_CHECK_EQUAL(check(true, 1'800'000'000, last + 1, depth + 1), "bad-fork-too-deep");
+    BOOST_CHECK_EQUAL(check(false, 1'800'000'001, last, depth + 1), "bad-fork-too-deep");
+}
+
+BOOST_AUTO_TEST_SUITE_END()

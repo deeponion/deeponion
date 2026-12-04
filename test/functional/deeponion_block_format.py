@@ -7,8 +7,9 @@
 - PoW blocks keep Bitcoin's serialization.
 - PoS blocks (nVersion bit 30) carry a block signature after the transactions,
   in blocks and compact blocks but not in headers messages.
-- Until the PoS rules exist (Phase 3), PoS blocks and headers are rejected with
-  bad-pos-not-enabled, over RPC and P2P.
+- PoS headers carry no proof of work; a PoS block is checked with its body
+  (signature, coinstake and kernel, tested in deeponion_pos.py). A staked
+  block relays as a block and as a compact block with its signature.
 """
 from test_framework.blocktools import (
     create_block,
@@ -27,6 +28,7 @@ from test_framework.messages import (
     ser_vector,
 )
 from test_framework.p2p import P2PInterface
+from test_framework.pos import Staker
 from test_framework.test_framework import BitcoinTestFramework
 from test_framework.util import (
     assert_equal,
@@ -54,7 +56,9 @@ class DeepOnionBlockFormatTest(BitcoinTestFramework):
 
     def run_test(self):
         node = self.nodes[0]
-        self.generate(node, 1)
+        staker = Staker()
+        self.generatetoaddress(node, 102, staker.address)
+        self.coins = [staker.coinbase_coin(node, h) for h in (1, 2)]
 
         self.log.info("PoW blocks keep Bitcoin's serialization")
         block = self.next_block()
@@ -76,43 +80,67 @@ class DeepOnionBlockFormatTest(BitcoinTestFramework):
         assert_equal(pos_raw, without_sig.serialize()[:-1] + bytes([len(SIG)]) + SIG)
         assert_equal(from_hex(CBlock(), pos_raw.hex()).vchBlockSig, SIG)
 
-        self.log.info("submitblock decodes PoS blocks and rejects them until Phase 3")
-        assert_equal(node.submitblock(pos_raw.hex()), "bad-pos-not-enabled")
+        self.log.info("submitblock decodes PoS blocks and checks their body")
+        # (it has no coinstake)
+        assert_equal(node.submitblock(pos_raw.hex()), "bad-cs-missing")
         # A PoS block without the signature field doesn't decode.
         truncated = pos_raw[:-(len(SIG) + 1)]
         assert_raises_rpc_error(-22, "Block decode failed", node.submitblock, truncated.hex())
-        assert_raises_rpc_error(-25, "bad-pos-not-enabled", node.submitheader, CBlockHeader(pos_block).serialize().hex())
         assert_equal(node.getbestblockhash(), block.hash_hex)
 
         self.log.info("headers messages carry no signature: an 80-byte header plus a zero count")
         headers = msg_headers([CBlock(pos_block)])
         assert_equal(ser_vector(headers.headers), b"\x01" + CBlockHeader(pos_block).serialize() + b"\x00")
 
-        self.log.info("A peer sending a PoS block is rejected")
+        self.log.info("A peer sending an invalid PoS block is disconnected")
         peer = node.add_p2p_connection(P2PInterface())
-        with node.assert_debug_log(expected_msgs=["bad-pos-not-enabled"]):
+        with node.assert_debug_log(expected_msgs=["bad-cs-missing"]):
             peer.send_without_ping(msg_block(pos_block))
             peer.wait_for_disconnect()
         assert_equal(node.getbestblockhash(), block.hash_hex)
 
-        self.log.info("A peer sending a PoS header is disconnected")
+        self.log.info("A PoS header carries no proof of work and is accepted before its block")
+        staked = staker.create_block(node, [self.coins[0]])
+        assert_equal(node.submitheader(CBlockHeader(staked).serialize().hex()), None)
+        assert_equal(node.getblockheader(staked.hash_hex)["confirmations"], -1)
         peer = node.add_p2p_connection(P2PInterface())
-        with node.assert_debug_log(expected_msgs=["header with invalid proof of work"]):
-            peer.send_without_ping(msg_headers([CBlockHeader(pos_block)]))
-            peer.wait_for_disconnect()
+        peer.send_and_ping(msg_headers([CBlockHeader(staked)]))
+        assert peer.is_connected
 
-        self.log.info("A peer sending a PoS compact block is disconnected after the signature is read")
-        peer = node.add_p2p_connection(P2PInterface())
+        self.log.info("A staked block relays as a compact block, signature included")
         peer.send_and_ping(msg_sendcmpct(announce=False, version=2))
         cmpct = HeaderAndShortIDs()
-        cmpct.initialize_from_block(pos_block, use_witness=True)
+        cmpct.initialize_from_block(staked, prefill_list=[0, 1], use_witness=True)
         p2p_cmpct = cmpct.to_p2p()
-        assert_equal(p2p_cmpct.vchBlockSig, SIG)
-        assert p2p_cmpct.serialize().endswith(bytes([len(SIG)]) + SIG)
-        with node.assert_debug_log(expected_msgs=["bad-pos-not-enabled"]):
-            peer.send_without_ping(msg_cmpctblock(p2p_cmpct))
-            peer.wait_for_disconnect()
-        assert_equal(node.getbestblockhash(), block.hash_hex)
+        assert_equal(p2p_cmpct.vchBlockSig, staked.vchBlockSig)
+        assert p2p_cmpct.serialize().endswith(bytes([len(staked.vchBlockSig)]) + staked.vchBlockSig)
+        peer.send_and_ping(msg_cmpctblock(p2p_cmpct))
+        assert_equal(node.getbestblockhash(), staked.hash_hex)
+        assert_equal(from_hex(CBlock(), node.getblock(staked.hash_hex, 0)).vchBlockSig, staked.vchBlockSig)
+
+        self.log.info("A bad signature does not make the block invalid: the hash does not commit to it")
+        staked2 = staker.create_block(node, [self.coins[1]])
+        forged = CBlock(staked2)
+        forged.vtx = staked2.vtx
+        forged.vchBlockSig = staker.key.sign_compact(bytes(32))
+        assert_equal(forged.hash_hex, staked2.hash_hex)
+        # Over a compact block: the node asks for the full block instead.
+        cmpct = HeaderAndShortIDs()
+        cmpct.initialize_from_block(forged, prefill_list=[0, 1], use_witness=True)
+        with node.assert_debug_log(expected_msgs=["bad-blk-signature"]):
+            peer.send_and_ping(msg_cmpctblock(cmpct.to_p2p()))
+        peer.wait_for_getdata([staked2.hash_int])
+        assert peer.is_connected
+        # Over a block message: that peer is disconnected.
+        bad_peer = node.add_p2p_connection(P2PInterface())
+        with node.assert_debug_log(expected_msgs=["bad-blk-signature"]):
+            bad_peer.send_without_ping(msg_block(forged))
+            bad_peer.wait_for_disconnect()
+        assert_equal(node.submitblock(forged.serialize().hex()), "bad-blk-signature")
+        assert_equal(node.getbestblockhash(), staked.hash_hex)
+        # The block with its real signature is still accepted.
+        peer.send_and_ping(msg_block(staked2))
+        assert_equal(node.getbestblockhash(), staked2.hash_hex)
 
         self.log.info("PoW blocks are still accepted over P2P")
         peer = node.add_p2p_connection(P2PInterface())

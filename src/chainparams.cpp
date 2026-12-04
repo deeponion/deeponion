@@ -99,6 +99,10 @@ void ReadSigNetArgs(const ArgsManager& args, CChainParams::SigNetOptions& option
 void ReadRegTestArgs(const ArgsManager& args, CChainParams::RegTestOptions& options)
 {
     if (auto value = args.GetBoolArg("-fastprune")) options.fastprune = *value;
+    // DeepOnion: PoS test settings
+    if (auto value = args.GetIntArg("-powlastheight")) options.pow_last_height = *value;
+    if (auto value = args.GetIntArg("-maxreorgdepth")) options.max_reorg_depth = *value;
+    if (auto value = args.GetIntArg("-maxfutureblocktime")) options.max_future_block_time = *value;
 
     HandleDeploymentArgs(args, options.dep_opts);
 }

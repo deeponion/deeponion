@@ -41,7 +41,11 @@ add_library(bitcoinkernel
   ../policy/rbf.cpp
   ../policy/settings.cpp
   ../policy/truc_policy.cpp
+  ../pos/difficulty.cpp
   ../pos/header.cpp
+  ../pos/kernel.cpp
+  ../pos/reward.cpp
+  ../pos/stake.cpp
   ../pow.cpp
   ../primitives/block.cpp
   ../primitives/transaction.cpp

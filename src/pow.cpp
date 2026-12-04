@@ -7,6 +7,7 @@
 
 #include <arith_uint256.h>
 #include <chain.h>
+#include <pos/difficulty.h>
 #include <primitives/block.h>
 #include <uint256.h>
 #include <util/check.h>
@@ -14,6 +15,11 @@
 unsigned int GetNextWorkRequired(const CBlockIndex* pindexLast, const CBlockHeader *pblock, const Consensus::Params& params)
 {
     assert(pindexLast != nullptr);
+    // DeepOnion: PoS blocks retarget separately, and PoW blocks take their
+    // difficulty from PoW blocks only (src/pos/difficulty.cpp)
+    if (pblock && pblock->IsProofOfStake()) return pos::GetNextPoSTarget(pindexLast, params);
+    if (!params.fPowNoRetargeting && !params.fPowAllowMinDifficultyBlocks) return pos::GetNextPoWTarget(pindexLast, params);
+
     unsigned int nProofOfWorkLimit = UintToArith256(params.powLimit).GetCompact();
 
     // Only change once per difficulty adjustment interval
