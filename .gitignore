@@ -115,3 +115,17 @@ test/cache/*
 
 libbitcoinconsensus.pc
 contrib/devtools/split-debug.sh
+
+# Build outputs (binary names are DeepOnion-cased)
+src/DeepOniond
+src/DeepOnion-cli
+src/DeepOnion-tx
+src/qt/DeepOnion-qt
+src/test/test_DeepOnion
+src/test/test_DeepOnion_fuzzy
+src/qt/test/test_DeepOnion-qt
+src/bench/bench_DeepOnion
+
+# autoreconf backups and contrib/install_db4.sh output
+*~
+/db4/

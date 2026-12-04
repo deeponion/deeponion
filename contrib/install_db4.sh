@@ -76,7 +76,11 @@ patch -p2 < clang.patch
 
 cd build_unix/
 
+# GCC 14+ and recent clang treat implicit function declarations and implicit int
+# as errors, which breaks BDB's ancient configure checks (e.g. "Unable to find a
+# mutex implementation"). Downgrade them back to warnings.
 "${BDB_PREFIX}/${BDB_VERSION}/dist/configure" \
+  CFLAGS="${CFLAGS:-} -Wno-error=implicit-function-declaration -Wno-error=implicit-int" \
   --enable-cxx --disable-shared --disable-replication --with-pic --prefix="${BDB_PREFIX}" \
   "${@}"
 

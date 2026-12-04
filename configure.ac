@@ -15,7 +15,12 @@ AC_CONFIG_AUX_DIR([build-aux])
 AC_CONFIG_MACRO_DIR([build-aux/m4])
 # This is the original line, the modified uncommented line removes reported errors. Just leaving in so we have a history in GIT. TODO: Remove commented line
 #AX_SUBDIRS_CONFIGURE([tor], [[--disable-unittests], [--disable-system-torrc], [--disable-systemd], [--disable-lzma], [--disable-asciidoc], [--with-openssl-dir=$($PKG_CONFIG --variable=libdir openssl)], [CFLAGS=$($PKG_CONFIG --cflags openssl) -fPIC -O2]])
-AX_SUBDIRS_CONFIGURE([tor], [[--disable-zstd], [--disable-gcc-hardening], [--disable-unittests], [--disable-system-torrc], [--disable-systemd], [--disable-lzma], [--disable-asciidoc], [--with-openssl-dir=$($PKG_CONFIG openssl)], [CFLAGS=$($PKG_CONFIG --cflags openssl) -fPIC -O2]])
+AX_SUBDIRS_CONFIGURE([tor], [[--disable-zstd], [--disable-gcc-hardening], [--disable-unittests], [--disable-system-torrc], [--disable-systemd], [--disable-lzma], [--disable-asciidoc], [--with-openssl-dir=$($PKG_CONFIG openssl)], [CFLAGS=$($PKG_CONFIG --cflags openssl) -fPIC -O2 -D_GNU_SOURCE -include signal.h]])
+# '-include signal.h' above: newer glibc (seen with 2.43) defines SYS_SECCOMP as an enum value in
+# <signal.h>; Tor's sandbox.h defines SYS_SECCOMP 1 if not yet defined, and sandbox.c
+# includes it before <signal.h>, which breaks glibc's enum. Including <signal.h> first
+# makes Tor's #ifndef guard skip its fallback. _GNU_SOURCE must then be defined up front
+# too, since <signal.h> now comes before Tor's orconfig.h would define it.
 
 
 BITCOIN_DAEMON_NAME=DeepOniond
@@ -778,7 +783,21 @@ AX_BOOST_BASE([MINIMUM_REQUIRED_BOOST])
 if test x$want_boost = xno; then
     AC_MSG_ERROR([[only libbitcoinconsensus can be built without boost]])
 fi
-AX_BOOST_SYSTEM
+dnl Boost.System is header-only since 1.69, and 1.89 stopped shipping the
+dnl libboost_system stub library, so only look for it on older Boost.
+TEMP_CPPFLAGS="$CPPFLAGS"
+CPPFLAGS="$BOOST_CPPFLAGS $CPPFLAGS"
+AC_MSG_CHECKING([whether Boost.System is header-only])
+AC_PREPROC_IFELSE([AC_LANG_PROGRAM([[
+    @%:@include <boost/version.hpp>
+  ]], [[
+    #if BOOST_VERSION < 106900
+    #error "needs libboost_system"
+    #endif
+  ]])],
+  [AC_MSG_RESULT(yes); BOOST_SYSTEM_LIB=""; AC_SUBST(BOOST_SYSTEM_LIB)],
+  [AC_MSG_RESULT(no); AX_BOOST_SYSTEM])
+CPPFLAGS="$TEMP_CPPFLAGS"
 AX_BOOST_FILESYSTEM
 AX_BOOST_PROGRAM_OPTIONS
 AX_BOOST_THREAD
