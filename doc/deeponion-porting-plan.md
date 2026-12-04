@@ -71,7 +71,9 @@ Each item has a recommendation. All of them are the project's call.
 7. **Tor: embedded or external.** Bitcoin 32 already supports onion networking with an external Tor
    (`-proxy`, `-onlynet=onion`, `-listenonion` with the control port). Embedding Tor, as master does,
    means maintaining a Tor build inside CMake again.
-8. **Extras.** Stealth addresses, secure messaging and DeepSend: keep, rewrite or drop each.
+8. **Extras: dropped (decided).** Stealth addresses, secure messaging and DeepSend are not ported.
+   No code from `master:src/stealth.cpp`, `src/smessage.cpp` or `src/rpc/deepsend.cpp` comes across,
+   and no related RPCs, P2P messages or GUI pages are added.
 
 ## 3. Removing Bitcoin's fork points
 
@@ -301,8 +303,7 @@ tests.
 - Tor decision (decision 7), onion seeds, DNS seeds.
 - Testnet launch, then mainnet genesis.
 
-### Phase 6: extras and GUI
-- Stealth addresses, secure messaging, DeepSend (decision 8).
+### Phase 6: GUI
 - Qt 6 GUI: staking status, branding, themes.
 
 ## Local test network
