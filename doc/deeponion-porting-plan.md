@@ -349,8 +349,8 @@ tests.
 
 ### Phase 3: consensus
 - Separate PoW/PoS difficulty, rewards (decision 4), coinstake structure checks, block signature,
-  stake modifier, kernel check (port `master:src/pos.cpp` into `src/kernel/` / `src/validation.cpp`
-  without node globals such as `GetAdjustedTime`, which Bitcoin 32 no longer has).
+  stake modifier, kernel check (port `master:src/pos.cpp` into `src/pos/` with hooks per section 4,
+  item 13, without node globals such as `GetAdjustedTime`, which Bitcoin 32 no longer has).
 - PoS kernel per section 4 (amount weighting, modifier v2, timestamp mask), future-time limit,
   maximum reorg depth.
 - Headers sync, chainwork and Fake Stake defences for PoS headers (section 4, item 4).
