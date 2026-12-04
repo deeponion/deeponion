@@ -38,21 +38,17 @@ References in this document:
 
 Each item has a recommendation. All of them are the project's call.
 
-1. **Transaction `nTime`: drop it (recommended).** It exists only for coin age and coinstake
-   timing. Peercoin itself removed it (v0.12) and takes the time from the containing block instead.
-   Dropping it keeps Bitcoin's transaction format, txid/sighash, PSBT, mempool and wallet code
-   unchanged, which removes most of the port's mechanical risk. Coin age then uses the block time
-   of the input's confirming block, which `CBlockIndex` already provides.
-2. **How a header identifies itself as PoS: make it explicit (recommended).** Master guesses from the
-   hash (`CBlockHeader::IsProofOfStake()`: "does the hash start with `00000`"). Bitcoin 32's
-   headers-first sync, headers presync (`src/headerssync.*`) and anti-DoS minimum-work checks assume
-   headers carry their own work. Options:
-   - a reserved `nVersion` bit marking PoS headers, with chainwork computed from `nBits` for both
-     kinds, so PoS headers carry no hash proof but still add work;
-   - Blackcoin/Peercoin-style handling, where PoS headers are accepted with limited trust until the
-     full block is checked.
-
-   This choice shapes `AcceptBlockHeader`, `GetBlockProof` and the presync logic, so it comes first.
+1. **Transaction `nTime`: dropped (decided).** Bitcoin's transaction format, txid/sighash, PSBT,
+   mempool and wallet stay unchanged. Stake depth and timing use the block time of the input's
+   confirming block, from `CBlockIndex` (Peercoin did the same in v0.12).
+2. **PoS header marker: version bit plus `nBits` chainwork (decided).** Replaces master's
+   guess from the hash (`CBlockHeader::IsProofOfStake()`: "does the hash start with `00000`").
+   - A reserved `nVersion` bit marks PoS headers. It is outside the BIP9 range used for deployments.
+   - Chainwork comes from `nBits` for both PoW and PoS headers (`GetBlockProof`), so PoS headers add
+     work even though they carry no hash proof.
+   - PoS headers are accepted only near the active tip, or from peers that have delivered valid
+     blocks. Bitcoin 32's headers presync and minimum-work checks are adapted for this (section 4,
+     item 4).
 3. **PoW hash: SHA256d for now (decided, revisitable until mainnet).** Development and testnets
    use SHA256d. Because PoW only runs during the 14-day launch phase (item 4), the algorithm
    decides who receives the launch distribution. With SHA256d, Bitcoin ASIC owners could take most
@@ -65,15 +61,28 @@ Each item has a recommendation. All of them are the project's call.
 4. **Launch: 14-day PoW phase minting 5M, then PoS (decided).** See section 4, items 8 and 10.
 5. **Soft forks: all active from the first block.** Required. See section 3 for the full list of
    fork points to remove.
-6. **Segwit and the coinstake.** With the coinstake at `vtx[1]`, the witness commitment and merkle
-   handling need the adjustments from `segwit_pos`. Decide whether the commitment lives in the
-   coinbase (as in Bitcoin) or in the coinstake.
+6. **Segwit commitment in the coinbase (decided).** As in Bitcoin, for both PoW and PoS blocks. In a
+   PoS block the coinbase (`vtx[0]`) pays 0 and carries only the witness commitment. The coinstake
+   (`vtx[1]`) is covered like any other transaction. Port the PoS merkle/commitment fixes from
+   `segwit_pos`.
 7. **Tor: embedded or external.** Bitcoin 32 already supports onion networking with an external Tor
    (`-proxy`, `-onlynet=onion`, `-listenonion` with the control port). Embedding Tor, as master does,
    means maintaining a Tor build inside CMake again.
 8. **Extras: dropped (decided).** Stealth addresses, secure messaging and DeepSend are not ported.
    No code from `master:src/stealth.cpp`, `src/smessage.cpp` or `src/rpc/deepsend.cpp` comes across,
    and no related RPCs, P2P messages or GUI pages are added.
+
+### Still open
+
+- **Network identity (needed for Phase 1).**
+  - Ticker; base58 prefixes and bech32 HRP; message start; P2P/RPC ports; data directory name.
+    All must differ from the current chain (master: HRP `dpn`, PUBKEY prefix 31, port 17570, RPC
+    18580, `.DeepOnion` data directory), so old and new addresses, nodes and data can't be confused.
+  - Whether signet and testnet4 stay.
+- **Tor: embedded or external (decision 7, needed for Phase 5).**
+- **Block time and block weight (section 4, item 12).** To be measured on the test network over Tor
+  before mainnet.
+- **Final PoW hash (decision 3).** SHA256d for now; must be final before mainnet genesis.
 
 ## 3. Removing Bitcoin's fork points
 
@@ -90,7 +99,7 @@ fork points are:
 | Version-bits deployments | `Consensus::DeploymentPos` (only `DEPLOYMENT_TESTDUMMY` remains), `vDeployments`, `MinBIP9WarningHeight`, `VersionBitsDeploymentInfo` (`src/deploymentinfo.cpp`), `-vbparams`. | Keep the BIP9 machinery for DeepOnion's own future forks, with no deployments at launch except `TESTDUMMY` (needed by the version-bits tests). Set `MinBIP9WarningHeight` to 0. |
 | Test-only activation overrides | `-testactivationheight=name@height` (`src/chainparams.cpp`), used by functional tests that check pre-activation behaviour. | Remove along with the buried heights. Delete or rewrite the functional tests that check behaviour before activation (for example `feature_cltv.py`, `feature_dersig.py`, `feature_csv_activation.py`, `feature_segwit.py` pre-activation parts, `feature_bip68_sequence.py` activation checks). |
 | Chain-specific trust anchors | `nMinimumChainWork`, `defaultAssumeValid`, `m_assume_utxo_data`, `chainTxData`, checkpoints. | Empty or zero at launch. Fill in after the chain has history. |
-| Network-specific rules | `fPowAllowMinDifficultyBlocks` and `enforce_BIP94` (testnet timewarp rule). | Decide per network. Enforcing the BIP94 timewarp fix from genesis on every network is recommended; how it fits PoS timestamps is part of the consensus work. |
+| Network-specific rules | `fPowAllowMinDifficultyBlocks` and `enforce_BIP94` (testnet timewarp rule). | `enforce_BIP94` on for every network (decided). `fPowAllowMinDifficultyBlocks` only on regtest. |
 
 Done when no consensus code path depends on block height except the reward schedule, the
 coinbase maturity and DeepOnion's PoS rules. `git grep -n 'Height' src/consensus src/kernel/chainparams.cpp src/validation.cpp`
@@ -104,18 +113,17 @@ Each item has a recommendation; together they would form the DeepOnion 2 consens
 
 ### Kernel and stake modifier
 
-1. **Weight by amount, not coin age (PoS v3 style, recommended).** Coin age lets coins sit offline
-   and accumulate weight, then stake in bursts. That rewards staking only now and then, and makes
-   attacks with dormant coins cheaper. Use: kernel weight = UTXO amount, a minimum stake age (or
-   minimum confirmation depth) before an output can stake, and no maximum age. This also removes
-   `GetCoinAge` and the need for tx `nTime` (decision 1).
-2. **Stake modifier v2 (recommended).** Replace master's `ComputeNextStakeModifier`. It selects
-   blocks across timed intervals using `MODIFIER_INTERVAL_RATIO`, entropy bits and modifier
-   checksums. Use instead `modifier = hash(prev_modifier, kernel_prevout_hash)` per block. Simpler,
+1. **Weight by amount, not coin age (decided).** Coin age lets coins sit offline and accumulate
+   weight, then stake in bursts. That rewards staking only now and then, and makes attacks with
+   dormant coins cheaper. The kernel's weight is the UTXO amount, and an output can stake once it
+   has reached the minimum stake depth (item 11). There is no maximum age. `GetCoinAge` goes away.
+2. **Stake modifier v2 (decided).** Replace master's `ComputeNextStakeModifier`. It selects blocks
+   across timed intervals using `MODIFIER_INTERVAL_RATIO`, entropy bits and modifier checksums.
+   Use instead `modifier = hash(prev_modifier, kernel_prevout_hash)` per block. Simpler,
    deterministic, and it needs no stake-modifier checkpoints.
-3. **Timestamp mask (recommended).** Require coinstake/block timestamps to be a multiple of a small
-   interval (e.g. 16 s). Each UTXO then gets one kernel attempt per interval instead of one per
-   second, which cuts both the attempts available to grind and the CPU used by staking.
+3. **Timestamp mask of 16 s (decided).** PoS block timestamps must be a multiple of 16 s. Each UTXO
+   then gets one kernel attempt per 16 s instead of one per second, which cuts grinding and
+   staking CPU use.
 
 ### Security
 
@@ -130,14 +138,14 @@ Each item has a recommendation; together they would form the DeepOnion 2 consens
    This drives decision 2 and has to be designed together with headers sync.
 5. **Long-range attack protection (required).** Old keys cost nothing to reuse, so an attacker who
    gets hold of keys that once held stake can build an alternative history from far back. Use:
-   - a maximum reorg depth: nodes refuse to reorg deeper than N blocks, which gives finality after N blocks;
+   - a maximum reorg depth of 500 blocks (item 11): nodes refuse deeper reorgs, which gives finality after 500 blocks;
    - checkpoints and `assumevalid` updated in each release, so new nodes start from a recent trusted point.
 
    Master has neither.
-6. **Tight future-timestamp limit (required).** Master inherited Bitcoin's `MAX_FUTURE_BLOCK_TIME`
+6. **Future-timestamp limit of 120 s (decided).** Master inherited Bitcoin's `MAX_FUTURE_BLOCK_TIME`
    of 2 hours. With 60 s PoS blocks, that lets a staker try kernels up to 2 hours ahead and skew
-   difficulty. Use a limit of a few minutes (e.g. 15 s to 3 min) for PoS. Also check the
-   future-time rule and the BIP94 timewarp rule against PoS difficulty.
+   difficulty. DeepOnion 2 rejects blocks more than 120 s ahead of the local clock. The BIP94
+   timewarp rule is enforced on all networks. Check both against PoS difficulty in Phase 3.
 7. **Block signature over the header hash with the coinstake key (keep).** Require low-S and
    canonical encoding, and require that the signing key is the one the coinstake pays to. With
    cold staking (item 9) the signing key is the staker key.
@@ -153,12 +161,17 @@ Each item has a recommendation; together they would form the DeepOnion 2 consens
      the switch if few stakers are online. PoW blocks above 20,160 are invalid.
    - A PoS block during the overlap earns the PoS reward. Because the PoW reward per block is larger,
      the supply bound in item 10 still holds (the cap test covers it).
-9. **Cold (delegated) staking from genesis (strongly recommended).** The staking key and the
-   spending key differ. An always-online node stakes with a key that can only create coinstakes
-   that pay back to the same script, while the owner's spending key stays offline or on a hardware
-   wallet. Implement it as a taproot script path, or as a dedicated output type with a consensus
-   rule enforcing "coinstake pays back to the same script". Adding it at genesis avoids a later
-   soft fork, and it is the biggest security improvement for stakers.
+9. **Cold (delegated) staking from genesis, via a taproot script path (decided).** The staking key
+   and the spending key differ:
+   - The owner spends through the taproot key path, so the owner's key can stay offline or on a
+     hardware wallet.
+   - A script leaf holds the staker's key. That leaf may only be used in a coinstake, and the
+     coinstake must pay the stake back to the same output script (consensus rule, item 11).
+   - It builds on Bitcoin 32's existing taproot and descriptor support. It is added at genesis, so
+     no soft fork is needed later.
+   - The wallet supports both roles: owner (delegate to a staker) and staker (stake delegated
+     outputs).
+   - The block signature (item 7) is made by the staker's key.
 10. **Reward model: total supply capped at 25M (decided).** `MAX_MONEY` = 25,000,000 ONION, as on
     master (`master:src/amount.h`). Exact consensus values (mainnet):
 
@@ -183,14 +196,30 @@ Each item has a recommendation; together they would form the DeepOnion 2 consens
     - Trade-off of a hard cap: once rewards have halved away, stakers earn only fees. A 4-year halving
       keeps meaningful rewards for well over a decade.
     - Regtest/testnet use the same formulas with their own (shorter) heights (item 14).
-11. **Coinstake rules.** Master's rules are listed below for reference. Proposed changes for
-    DeepOnion 2:
-    - Consensus: the coinstake must pay back to the kernel's own script (which enables cold
-      staking, item 9).
-    - Consensus: a minimum stake amount (e.g. 1 ONION), to limit dust kernels.
-    - Consensus: fees go to the staker (item 10).
-    - Consensus: replace the time-based minimum age with a minimum depth in blocks (no tx `nTime`).
-    - Wallet: keep master's split/combine and reserve-balance behaviour, retuned for amount-weighting.
+11. **Coinstake rules and consensus parameters (decided).** Mainnet values; regtest uses tiny ones
+    (item 14) and testnet may be tuned.
+
+    | Parameter | Mainnet |
+    |---|---|
+    | Minimum stake depth (kernel input) | 1,440 blocks (1 day) |
+    | Coinbase and coinstake maturity | 100 blocks |
+    | Maximum reorg depth | 500 blocks (~8 h) |
+    | Future-time limit | 120 s |
+    | Timestamp mask | 16 s |
+    | Minimum stake amount | 1 ONION |
+    | Segwit commitment | in the coinbase |
+    | BIP94 timewarp rule | enforced on all networks |
+
+    Consensus rules for the coinstake:
+    - It is at `vtx[1]` of a PoS block, there is exactly one, and it is never accepted into the mempool.
+    - Its kernel input (input 0) is at least 1 ONION and at least 1,440 blocks deep.
+    - It pays the staked value back to the kernel's own output script. This is required for cold
+      staking.
+    - It claims at most `reward(height) + fees` (item 10).
+    - The block's timestamp satisfies the 16 s mask and the 120 s future limit.
+
+    Wallet behaviour (not consensus): keep master's split/combine and reserve-balance behaviour,
+    retuned for amount-weighting.
 
     Master's coinstake rules (`master:src/primitives/transaction.h`, `src/validation.cpp`,
     `src/pos.cpp`, `src/coins.cpp`, `src/wallet/wallet.cpp`):
