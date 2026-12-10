@@ -4,6 +4,7 @@
 
 #include <wallet/stake.h>
 
+#include <addresstype.h>
 #include <chainparams.h>
 #include <common/args.h>
 #include <consensus/params.h>
@@ -11,6 +12,7 @@
 #include <key.h>
 #include <logging.h>
 #include <node/staker.h>
+#include <outputtype.h>
 #include <pos/kernel.h>
 #include <pos/reward.h>
 #include <pos/sign.h>
@@ -21,6 +23,7 @@
 #include <script/solver.h>
 #include <tinyformat.h>
 #include <util/moneystr.h>
+#include <util/result.h>
 #include <util/thread.h>
 #include <util/time.h>
 #include <wallet/coincontrol.h>
@@ -59,9 +62,6 @@ std::optional<StakeSigner> GetStakeSigner(const CWallet& wallet, const CScript& 
     std::optional<CKey> key;
     StakeSigner signer;
     switch (Solver(script, solutions)) {
-    case TxoutType::PUBKEY:
-        key = GetPrivateKey(wallet, CPubKey{solutions[0]});
-        break;
     case TxoutType::PUBKEYHASH:
     case TxoutType::WITNESS_V0_KEYHASH: {
         const std::unique_ptr<SigningProvider> solving{wallet.GetSolvingProvider(script)};
@@ -212,17 +212,11 @@ std::optional<CBlock> CreateStakeBlock(CWallet& wallet, const node::StakeContext
             }
         }
     }
-    total += pos::GetPoSReward(ctx.height, params) + tmpl->fees;
-    coinstake.vout.emplace_back(0, CScript{});
-    if (options.split_threshold > 0 && total >= 2 * options.split_threshold) {
-        coinstake.vout.emplace_back(total / 2, script);
-        coinstake.vout.emplace_back(total - total / 2, script);
-    } else {
-        coinstake.vout.emplace_back(total, script);
-    }
-
-    // Sign the coinstake, then the block, with the stake key.
+    // The stake key, and where the stake goes: a cold-staking stake back to
+    // its script, as it must; others to a fresh address, so that a key the
+    // coinstake reveals does not stay on chain with coins behind it (spec 3.10).
     std::optional<StakeSigner> signer;
+    CScript pay_to{script};
     {
         LOCK(wallet.cs_wallet);
         if (wallet.IsLocked()) {
@@ -230,11 +224,30 @@ std::optional<CBlock> CreateStakeBlock(CWallet& wallet, const node::StakeContext
             return std::nullopt;
         }
         signer = GetStakeSigner(wallet, script);
+        if (signer && !script.IsPayToTaproot()) {
+            const auto dest{wallet.GetNewChangeDestination(OutputType::BECH32)};
+            if (!dest) {
+                error = "cannot get a new address: " + util::ErrorString(dest).original;
+                return std::nullopt;
+            }
+            pay_to = GetScriptForDestination(*dest);
+        }
     }
     if (!signer) {
         error = "no key to stake with";
         return std::nullopt;
     }
+
+    total += pos::GetPoSReward(ctx.height, params) + tmpl->fees;
+    coinstake.vout.emplace_back(0, CScript{});
+    if (options.split_threshold > 0 && total >= 2 * options.split_threshold) {
+        coinstake.vout.emplace_back(total / 2, pay_to);
+        coinstake.vout.emplace_back(total - total / 2, pay_to);
+    } else {
+        coinstake.vout.emplace_back(total, pay_to);
+    }
+
+    // Sign the coinstake, then the block, with the stake key.
     PrecomputedTransactionData txdata;
     txdata.Init(coinstake, std::vector<CTxOut>{spent}, /*force=*/true);
     for (size_t i = 0; i < coinstake.vin.size(); ++i) {

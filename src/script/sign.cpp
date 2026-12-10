@@ -552,7 +552,10 @@ static bool SignTaprootScript(const SigningProvider& provider, const BaseSignatu
     CScript script = CScript(script_bytes.begin(), script_bytes.end());
 
     // DeepOnion: the cold-staking leaf is not miniscript; its witness is one signature.
+    // It is valid only in a coinstake: never use it for another transaction (an
+    // owner who delegated to a key of their own holds both keys).
     if (const auto staker{pos::MatchColdStakeLeaf(script_bytes)}) {
+        if (!creator.Checker().CheckCoinStake()) return false;
         std::vector<unsigned char> sig;
         if (!CreateTaprootScriptSig(creator, sigdata, provider, sig, *staker, leaf_hash, SigVersion::TAPSCRIPT)) return false;
         result = {std::move(sig)};

@@ -5,7 +5,8 @@
 """Test wallet staking and cold staking (doc/deeponion-porting-plan.md, Phase 4).
 
 - generatestake stakes a block from the wallet's coins; the coinstake claims
-  the reward plus the block's fees, and the wallet treats it like a coinbase.
+  the reward plus the block's fees and pays a fresh address of the wallet, and
+  the wallet treats it like a coinbase.
 - The staking thread stakes while switched on (setstaking).
 - A coinstake whose block is reorganized away is abandoned, so its kernel can
   stake again.
@@ -13,7 +14,8 @@
 - Cold staking: an owner delegates an address to a staker key
   (delegatestakeaddress); the staker imports it (importstakedelegation) and
   stakes its coins, which it can neither spend nor count as its own, while the
-  owner keeps spending them.
+  owner keeps spending them. The address has no key path: the owner spends
+  through a leaf of their own.
 """
 from decimal import Decimal
 import time
@@ -26,6 +28,8 @@ from test_framework.util import (
 
 REWARD = Decimal("1")  # regtest PoS base reward
 COINBASE = Decimal("50")
+# BIP341's unspendable internal key.
+NUMS_H = "50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0"
 
 
 class DeepOnionStakingTest(BitcoinTestFramework):
@@ -71,6 +75,13 @@ class DeepOnionStakingTest(BitcoinTestFramework):
         assert_equal(coinstake["vout"][0]["value"], 0)
         staked = sum(self.owner.gettransaction(vin["txid"])["details"][0]["amount"] for vin in coinstake["vin"])
         assert_equal(sum(out["value"] for out in coinstake["vout"]), staked + REWARD + fee)
+        kernel = coinstake["vin"][0]
+        kernel_address = self.owner.gettransaction(kernel["txid"], True, True)["decoded"]["vout"][kernel["vout"]]["scriptPubKey"]["address"]
+        for out in coinstake["vout"][1:]:
+            address = out["scriptPubKey"]["address"]
+            assert address != kernel_address
+            assert_equal(out["scriptPubKey"]["type"], "witness_v0_keyhash")
+            assert self.owner.getaddressinfo(address)["ismine"]
 
         self.log.info("The wallet treats the coinstake as generated and immature")
         wtx = self.owner.gettransaction(coinstake["txid"])
@@ -137,7 +148,7 @@ class DeepOnionStakingTest(BitcoinTestFramework):
         staker_key = staker.getaddressinfo(staker.getnewaddress())["pubkey"]
         delegation = self.owner.delegatestakeaddress(staker_key, "cold")
         cold = delegation["address"]
-        assert delegation["descriptor"].startswith("tr(")
+        assert delegation["descriptor"].startswith(f"tr({NUMS_H},{{pk(")
         assert f"stake({staker_key[2:]})" in delegation["descriptor"]
         assert_equal(self.owner.getaddressinfo(cold)["ismine"], True)
         assert_equal(self.owner.getaddressinfo(cold)["labels"], ["cold"])
@@ -177,6 +188,9 @@ class DeepOnionStakingTest(BitcoinTestFramework):
         result = self.owner.send(outputs=[{self.owner.getnewaddress(): 10}],
                                  inputs=[{"txid": other_coin, "vout": cold_coins[other_coin]}], add_inputs=False)
         assert result["complete"]
+        spend = self.owner.gettransaction(result["txid"], True, True)["decoded"]
+        assert_equal(len(spend["vin"][0]["txinwitness"]), 3)  # signature, pk(OWNER) leaf, control block
+        assert_equal(spend["vin"][0]["txinwitness"][1], "20" + spend["vin"][0]["txinwitness"][1][2:66] + "ac")
         self.generatetoaddress(self.owner, 1, self.owner.getnewaddress())
         assert_equal(staker.getstakinginfo()["delegated"], 0)
         assert_equal(staker.getbalances()["mine"]["trusted"], 0)

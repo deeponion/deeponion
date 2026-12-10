@@ -181,7 +181,9 @@ RPCMethod delegatestakeaddress()
         "delegatestakeaddress",
         "Returns a new cold-staking address of this wallet (the owner) whose coins the given staker key may stake.\n"
         "Coins sent to it stay this wallet's: only it can spend them. The staker stakes them after importing the returned\n"
-        "descriptor with importstakedelegation; the rewards go to the same address. Back up the wallet after this call.\n",
+        "descriptor with importstakedelegation; the rewards go to the same address. Back up the wallet after this call.\n"
+        "The address has no key path (its internal key is the unspendable NUMS point): the owner spends through a leaf\n"
+        "of their own.\n",
         {
             {"stakerkey", RPCArg::Type::STR_HEX, RPCArg::Optional::NO, "The staker's public key (33-byte compressed or 32-byte x-only hex)."},
             {"label", RPCArg::Type::STR, RPCArg::Default{""}, "A label for the address."},
@@ -190,7 +192,7 @@ RPCMethod delegatestakeaddress()
             RPCResult::Type::OBJ, "", "",
             {
                 {RPCResult::Type::STR, "address", "the cold-staking address"},
-                {RPCResult::Type::STR, "descriptor", "its public descriptor, tr(OWNER,stake(STAKER)), for the staker"},
+                {RPCResult::Type::STR, "descriptor", "its public descriptor, tr(NUMS,{pk(OWNER),stake(STAKER)}), for the staker"},
             }},
         RPCExamples{HelpExampleCli("delegatestakeaddress", "\"02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9\"")},
         [](const RPCMethod& self, const JSONRPCRequest& request) -> UniValue {
@@ -219,7 +221,8 @@ RPCMethod delegatestakeaddress()
 
             FlatSigningProvider keys;
             std::string error;
-            auto descs{Parse(strprintf("tr(%s,stake(%s))", EncodeSecret(*owner), HexStr(staker)), keys, error, /*require_checksum=*/false)};
+            auto descs{Parse(strprintf("tr(%s,{pk(%s),stake(%s)})", HexStr(XOnlyPubKey::NUMS_H), EncodeSecret(*owner), HexStr(staker)),
+                             keys, error, /*require_checksum=*/false)};
             if (descs.size() != 1) throw JSONRPCError(RPC_INTERNAL_ERROR, error);
             WalletDescriptor w_desc{std::move(descs[0]), static_cast<uint64_t>(GetTime()), /*range_start=*/0, /*range_end=*/0, /*next_index=*/0};
             const auto spkm{wallet.AddWalletDescriptor(w_desc, keys, label, /*internal=*/false)};
@@ -248,7 +251,7 @@ RPCMethod importstakedelegation()
         "Imports a cold-staking descriptor from an owner (delegatestakeaddress) whose staker key belongs to this wallet,\n"
         "so this wallet stakes its coins. It cannot spend them: they do not count in its balance.\n",
         {
-            {"descriptor", RPCArg::Type::STR, RPCArg::Optional::NO, "The owner's public descriptor, tr(OWNER,stake(STAKER))."},
+            {"descriptor", RPCArg::Type::STR, RPCArg::Optional::NO, "The owner's public descriptor, as delegatestakeaddress returns it."},
             {"rescan", RPCArg::Type::BOOL, RPCArg::Default{true}, "Rescan the chain for the delegated coins."},
         },
         RPCResult{

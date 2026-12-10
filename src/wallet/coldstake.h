@@ -21,22 +21,23 @@ class CScript;
  */
 namespace wallet {
 
-/** The cold-staking data of a P2TR script the wallet knows the tree of: its
- *  internal (owner) key and the staker keys of its cold-staking leaves. */
+/** The cold-staking data of a P2TR script the wallet knows the tree of: the
+ *  keys that can spend it (owners: the internal key and the keys of its
+ *  single-key leaves, pk()) and the staker keys of its cold-staking leaves. */
 struct ColdStakeData {
-    XOnlyPubKey internal_key;
+    std::vector<XOnlyPubKey> owners;
     std::vector<XOnlyPubKey> stakers;
 };
 
 std::optional<ColdStakeData> GetColdStakeData(const CWallet& wallet, const CScript& script) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet);
 
 /** Whether the wallet can sign a PoS block for an output with this script:
- *  P2PK, P2PKH and P2WPKH outputs of its own, and cold-staking outputs whose
- *  staker key it holds. */
+ *  P2PKH and P2WPKH outputs of its own, and cold-staking outputs whose staker
+ *  key it holds. */
 bool CanStake(const CWallet& wallet, const CScript& script) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet);
 
 /** Whether the wallet can stake an output with this script but not spend it:
- *  a cold-staking output delegated to it, whose owner key it does not hold.
+ *  a cold-staking output delegated to it, none of whose owner keys it holds.
  *  Such coins are left out of its balance and coin selection. */
 bool IsStakeOnly(const CWallet& wallet, const CScript& script) EXCLUSIVE_LOCKS_REQUIRED(wallet.cs_wallet);
 

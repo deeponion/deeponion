@@ -50,10 +50,15 @@ std::optional<ColdStakeData> GetColdStakeData(const CWallet& wallet, const CScri
     const std::unique_ptr<SigningProvider> provider{wallet.GetSolvingProvider(script)};
     TaprootSpendData spend;
     if (!provider || !provider->GetTaprootSpendData(XOnlyPubKey{solutions[0]}, spend)) return std::nullopt;
-    ColdStakeData data{.internal_key = spend.internal_key, .stakers = {}};
+    ColdStakeData data{.owners = {spend.internal_key}, .stakers = {}};
     for (const auto& [leaf, control_blocks] : spend.scripts) {
         if (leaf.second != TAPROOT_LEAF_TAPSCRIPT) continue;
-        if (const auto staker{pos::MatchColdStakeLeaf(leaf.first)}) data.stakers.push_back(*staker);
+        const std::vector<unsigned char>& bytes{leaf.first};
+        if (const auto staker{pos::MatchColdStakeLeaf(bytes)}) {
+            data.stakers.push_back(*staker);
+        } else if (bytes.size() == 1 + 32 + 1 && bytes[0] == 32 && bytes[33] == OP_CHECKSIG) { // pk(KEY)
+            data.owners.emplace_back(std::span{bytes}.subspan(1, 32));
+        }
     }
     return data;
 }
@@ -72,7 +77,8 @@ bool IsStakeOnly(const CWallet& wallet, const CScript& script)
     AssertLockHeld(wallet.cs_wallet);
     if (!script.IsPayToTaproot()) return false;
     const auto cold{GetColdStakeData(wallet, script)};
-    return cold && !cold->stakers.empty() && !HasPrivKey(wallet, script, cold->internal_key) && HasStakerKey(wallet, script, *cold);
+    return cold && !cold->stakers.empty() && HasStakerKey(wallet, script, *cold) &&
+           std::ranges::none_of(cold->owners, [&](const XOnlyPubKey& owner) { return HasPrivKey(wallet, script, owner); });
 }
 
 std::optional<CKey> GetPrivateKey(const CWallet& wallet, const CPubKey& pubkey)

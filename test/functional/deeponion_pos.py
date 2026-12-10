@@ -4,11 +4,12 @@
 # file COPYING or https://opensource.org/license/mit.
 """Test DeepOnion 2 proof-of-stake consensus (doc/deeponion-consensus-spec.md, section 3).
 
-- PoS blocks staked from P2WPKH, P2PKH and P2PK outputs are accepted, relayed
-  and synced, mixed with PoW blocks.
+- PoS blocks staked from P2WPKH and P2PKH outputs are accepted, relayed and
+  synced, mixed with PoW blocks; P2PK outputs cannot stake.
 - Stake modifier and kernel recorded in the block index.
-- Coinstake rules: reward and fees, pay back to the kernel's script, inputs
-  from the kernel's script, maturity of its outputs, never in the mempool.
+- Coinstake rules: reward and fees, outputs anywhere, the kernel input reveals
+  its script's key, inputs from the kernel's script, maturity of its outputs,
+  never in the mempool.
 - Block rules: signature, zero-value coinbase, coinstake position, kernel depth
   and spent kernels.
 - Reorgs across PoW and PoS blocks, the maximum reorg depth, the end of the
@@ -113,15 +114,19 @@ class DeepOnionPoSTest(BitcoinTestFramework):
         assert all(o["value"] == 0 for o in self.nodes[1].getblock(block.hash_hex, 2)["tx"][0]["vout"])
 
     def test_script_types(self):
-        self.log.info("P2PKH and P2PK outputs can stake too")
+        self.log.info("P2PKH outputs can stake too; P2PK outputs, which show their key, cannot")
         node = self.nodes[0]
-        for script_type in ("p2pkh", "p2pk"):
-            staker = Staker(script_type)
+        stakers = [Staker("p2pkh"), Staker("p2pk")]
+        heights = []
+        for staker in stakers:
             self.generateblock(node, f"raw({staker.script.hex()})", [])
-            height = node.getblockcount()
-            self.generatetoaddress(node, 100, self.other.address)
-            block = staker.create_block(node, [staker.coinbase_coin(node, height)])
-            assert_equal(node.submitblock(block.serialize().hex()), None)
+            heights.append(node.getblockcount())
+        self.generatetoaddress(node, 100, self.other.address)
+        p2pkh, p2pk = stakers
+        # A P2PK kernel input reveals no key to sign the block with.
+        self.reject(p2pk.create_block(node, [p2pk.coinbase_coin(node, heights[1])]), "bad-blk-signature")
+        block = p2pkh.create_block(node, [p2pkh.coinbase_coin(node, heights[0])])
+        assert_equal(node.submitblock(block.serialize().hex()), None)
         self.sync_blocks()
 
     def test_mixed_chain(self):
@@ -161,7 +166,7 @@ class DeepOnionPoSTest(BitcoinTestFramework):
         assert_equal(round(self.nodes[2].gettxout(block.vtx[1].txid_hex, 1)["value"] * COIN), kernel[2] + REGTEST_POS_REWARD + fee)
 
     def test_coinstake_rules(self):
-        self.log.info("A coinstake pays every output to the kernel's script")
+        self.log.info("A coinstake may pay anywhere, such as a fresh address (cold staking aside)")
         node = self.nodes[0]
         kernel = self.coins.pop(0)
         coinstake = self.staker.create_coinstake([kernel], REGTEST_POS_REWARD)
@@ -169,7 +174,17 @@ class DeepOnionPoSTest(BitcoinTestFramework):
         coinstake.vout.append(CTxOut(COIN, self.other.script))
         coinstake.wit.vtxinwit = []
         self.staker.sign_inputs(coinstake, [kernel[2]])
-        self.reject(self.staker.create_block(node, [kernel], coinstake=coinstake), "bad-cs-output-script")
+        self.stake(coins=[kernel], coinstake=coinstake)
+
+        self.log.info("The kernel input reveals the key of the kernel's script, which signs the block")
+        kernel = self.coins.pop(0)
+        coinstake = self.staker.create_coinstake([kernel], REGTEST_POS_REWARD)
+        coinstake.wit.vtxinwit = [CTxInWitness()]
+        coinstake.wit.vtxinwit[0].scriptWitness.stack = [self.other.pubkey]
+        sign_input_segwitv0(coinstake, 0, key_to_p2pkh_script(self.other.pubkey), kernel[2], self.other.key)
+        # (The same block: a bad signature does not mark it invalid, so this order.)
+        self.reject(self.staker.create_block(node, [kernel], coinstake=coinstake), "bad-blk-signature")
+        self.reject(self.staker.create_block(node, [kernel], coinstake=coinstake, sign_key=self.other.key), "bad-cs-kernel-signer")
 
         self.log.info("A coinstake spends only outputs of the kernel's script")
         foreign = self.foreign

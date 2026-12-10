@@ -199,8 +199,9 @@ Each item has a recommendation; together they would form the DeepOnion 2 consens
      the supply bound in item 10 still holds (the cap test covers it).
 9. **Cold (delegated) staking from genesis, via a taproot script path (decided).** The staking key
    and the spending key differ:
-   - The owner spends through the taproot key path, so the owner's key can stay offline or on a
-     hardware wallet.
+   - The owner spends through a script leaf of their own (the internal key is unspendable, so
+     a future soft fork can disable taproot key path spends; consensus spec 3.10), so the owner's
+     key can stay offline or on a hardware wallet.
    - A script leaf holds the staker's key. That leaf may only be used in a coinstake, and the
      coinstake must pay the stake back to the same output script (consensus rule, item 11).
    - It builds on Bitcoin 32's existing taproot and descriptor support. It is added at genesis, so
@@ -407,7 +408,8 @@ tests.
 - Done notes:
   - The rules are section 3 of `doc/deeponion-consensus-spec.md`, now implemented; its proposals
     were taken as written, except that the block signature is a 65-byte compact recoverable
-    signature (the key is recovered, then matched against P2PK, P2PKH or P2WPKH).
+    signature (the key is recovered, then matched against P2PK, P2PKH or P2WPKH). Since changed:
+    the signer is the key the kernel input reveals, and P2PK cannot stake (see Phase 4).
   - Code: `src/pos/{difficulty,kernel,reward,stake,sign}.{h,cpp}` plus hooks in `validation.cpp`
     (mempool, `CheckBlock`, `ContextualCheckBlockHeader`, `AcceptBlock`, `ConnectBlock`,
     `DisconnectBlock`, `GetBlockSubsidy`), `pow.cpp`, `coins.cpp`, `core_io.cpp` and
@@ -448,9 +450,9 @@ tests.
 
 - Done notes:
   - Cold staking is consensus spec 3.8: a taproot leaf `OP_COINSTAKEVERIFY <staker> OP_CHECKSIG`
-    (`0xbb`, `OP_SUCCESS187` in Bitcoin, tapscript only; it fails outside a coinstake), with the
-    owner's key as the internal key. Descriptor `tr(OWNER,stake(STAKER))`. A P2TR kernel signs its
-    block with the staker key its leaf reveals. Code: `src/pos/coldstake.h`, hooks in
+    (`0xbb`, `OP_SUCCESS187` in Bitcoin, tapscript only; it fails outside a coinstake). The wallet
+    makes `tr(NUMS_H,{pk(OWNER),stake(STAKER)})`. A P2TR kernel signs its block with the staker
+    key its leaf reveals. Code: `src/pos/coldstake.h`, hooks in
     `script/interpreter.cpp` (`BaseSignatureChecker::CheckCoinStake`), `script/script.cpp`,
     `script/descriptor.cpp` (`stake()`), `script/sign.cpp` (signing the leaf) and
     `pos/stake.cpp`.
@@ -460,7 +462,8 @@ tests.
     coinstake and recomputes the commitments.
   - The wallet side is `src/wallet/stake.cpp`: a staking thread (`-staking`, default on except on
     regtest; `setstaking`) looks for a kernel every 0.5 s, once per tip and timestamp, in each
-    unlocked wallet. The coinstake pays the kernel's script back; it adds coins of the same
+    unlocked wallet. The coinstake pays a fresh P2WPKH address (a cold-staking one pays the
+    kernel's script back, as it must); it adds coins of the same
     script below `-stakecombinethreshold` (100) and splits in two above twice
     `-stakesplitthreshold` (1,000). `-reservebalance` keeps coins out of staking. Kernel coins must
     be at the minimum stake depth from the block being staked.
@@ -470,8 +473,13 @@ tests.
     `delegatestakeaddress <staker key>` (owner key from the wallet's HD chain); the staker imports
     the returned descriptor with `importstakedelegation`, which adds it with the staker's private
     key. Coins the wallet can stake but not spend are left out of its balance and coin selection
-    (`IsStakeOnly`). An owner stakes their own coins from P2PK/P2PKH/P2WPKH outputs, or by
+    (`IsStakeOnly`). An owner stakes their own coins from P2PKH/P2WPKH outputs, or by
     delegating to a key of their own.
+  - Quantum hardening, after Phase 4 (consensus spec 3.10): the block signer is the key the kernel
+    input reveals (`pos::GetKernelSigner`), not the coinstake's first output, so stakes may pay
+    a fresh address; P2PK cannot stake; cold-staking outputs have no key path, so a soft fork
+    can disable taproot key path spends; and taproot leaf versions other than `0xc0` are
+    reserved for a post-quantum soft fork, blocks included.
   - RPCs: `getstakinginfo`, `setstaking`, `delegatestakeaddress`, `importstakedelegation` and,
     on regtest, `generatestake` (stakes at the first timestamps whose kernels meet the target).
   - Not done: staking from a locked wallet (master's "staking only" unlock), a GUI (Phase 6) and

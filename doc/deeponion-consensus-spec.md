@@ -18,6 +18,8 @@ messages and BIP152 compact blocks follow Bitcoin Core v32.1, with these differe
 - BIP94 (timewarp) applies on every network (implemented).
 - Transactions have no `nTime` field (decision 1). Times come from block headers.
 - Tapscript has one more opcode, `OP_COINSTAKEVERIFY`, for cold staking (section 3.8).
+- Tapscript leaf versions other than `0xc0` are reserved for post-quantum signatures, in blocks
+  as in transactions (section 3.10).
 
 ## 2. Block format (implemented in Phase 2)
 
@@ -150,10 +152,16 @@ exact rule.
   outputs; `vout[0]` is empty (value 0, empty script), which marks it as a coinstake.
 - It is `vtx[1]` of a PoS block, exactly one per block, and nowhere else, in PoS or PoW blocks
   (`bad-cs-missing`, `bad-cs-position`). Never accepted into the mempool (`coinstake`).
-- Every input spends an output with the kernel input's script (`bad-cs-input-script`), and every
-  output after `vout[0]` pays that script (`bad-cs-output-script`), as cold staking requires.
-- The kernel script is P2PK, P2PKH, P2WPKH or P2TR (`bad-cs-script-type`); a P2TR kernel must
-  be a cold-staking output spent through its cold-staking leaf (section 3.8).
+- Every input spends an output with the kernel input's script (`bad-cs-input-script`).
+- The kernel script is P2PKH, P2WPKH or P2TR (`bad-cs-script-type`). Not P2PK, whose output
+  shows its public key (section 3.10); master staked only P2PK.
+- The kernel input reveals the key that signs the block (section 3.5), and that key belongs to
+  the kernel script (`bad-cs-kernel-signer`): for P2PKH a P2PKH-form input whose key hashes to
+  the script's hash, for P2WPKH a P2WPKH-form input likewise, for P2TR a spend through a
+  cold-staking leaf (section 3.8) or through a leaf of a reserved version (section 3.10).
+- A cold-staking coinstake (its kernel spent through a cold-staking leaf) pays every output
+  after `vout[0]` to the kernel's script (`bad-cs-output-script`). Other coinstakes may pay any
+  script: the wallet pays a fresh address (section 3.10).
 - Its outputs mature like coinbase outputs (`maturity`, mainnet 100 blocks): the UTXO set flags
   them as coinbase. The empty `vout[0]` is not added to the UTXO set.
 - The coinbase of a PoS block pays 0 in every output (`bad-cb-pos-value`) and carries the witness
@@ -165,10 +173,18 @@ exact rule.
 
 - `vchBlockSig` is a 65-byte compact recoverable ECDSA signature (as `signmessage`) over the
   block ID. The node recovers the public key from it.
-- The recovered key must be the one `vtx[1].vout[1]` pays to: the key itself for P2PK, its
-  hash for P2PKH and P2WPKH (uncompressed keys only with P2PK and P2PKH). For P2TR it is the
-  staker key of the cold-staking leaf that the kernel input (`vtx[1].vin[0]`) spends through
-  (section 3.8), compared as an x-only key. Master accepts only P2PK.
+- The recovered key must be the signer that the kernel input (`vtx[1].vin[0]`) reveals, read
+  from the input alone so that no UTXO lookup is needed (`pos::GetKernelSigner`):
+  - a non-empty `scriptSig`, no witness, exactly two pushes (no other opcodes): the second
+    push is the key (P2PKH form);
+  - else a witness of exactly two items whose second is a valid public key: that key (P2WPKH
+    form);
+  - else a taproot script path spend (BIP341: the annex removed, the last item a control block
+    of valid size): with leaf version `0xc0`, its leaf must be a cold-staking leaf, whose staker
+    key is the signer, compared as an x-only key (section 3.8); with any other leaf version,
+    no signature is checked (reserved, section 3.10);
+  - nothing else signs a block. The coinstake rules (3.4) then check the signer against the
+    kernel's script. Master accepts only P2PK, from `vtx[1].vout[1]`.
 - A bad signature is `bad-blk-signature` with the result `BLOCK_MUTATED`: the block ID does not
   commit to the signature, so, like a malleated witness, it does not mark the block invalid. A
   peer relaying it in a block message is disconnected; after a compact block the node fetches
@@ -210,23 +226,28 @@ time; the staker can only stake them, and the stake and its reward stay with the
   3.4: an empty first output). It takes nothing from the stack. In legacy and witness v0 scripts
   it is a bad opcode, as before. A coinstake is only valid as the second transaction of a PoS
   block, so a script passing this opcode is spent in a block that the coinstake rules bind.
-- **Cold-staking output**: a P2TR output whose internal key is the owner's and whose script tree
-  has a tapscript leaf (version `0xc0`, at any depth)
+- **Cold-staking output**: a P2TR output whose script tree has a tapscript leaf (version
+  `0xc0`, at any depth)
 
   ```
   OP_COINSTAKEVERIFY <32-byte x-only staker key> OP_CHECKSIG
   ```
 
-  Descriptor: `tr(OWNER,stake(STAKER))` (`stake()` is valid only inside `tr()`).
-- **Owner**: spends through the key path, in any transaction. Moving the coins ends the
-  delegation.
+  The wallet makes `tr(NUMS_H,{pk(OWNER),stake(STAKER)})`, with BIP341's unspendable internal
+  key `NUMS_H` (`50929b74...803ac0`): no key path, so the coins do not depend on it (section
+  3.10). `tr(OWNER,stake(STAKER))`, with the owner's key as internal key, is just as valid.
+  `stake()` is valid only inside `tr()`.
+- **Owner**: spends through any other path (the `pk(OWNER)` leaf, or the key path when the
+  internal key is theirs), in any transaction. Moving the coins ends the delegation. Wallets
+  never sign a payment through a cold-staking leaf, which would fail.
 - **Staker**: the leaf is only valid in a coinstake, and the coinstake rules (3.4) make every
-  input spend the kernel's script and every output pay it back, so the staker cannot move the
-  coins. It signs the leaf (Schnorr) and the block (3.5) with the staker key.
-- A P2TR kernel spent through its key path, or through another leaf, cannot sign a block
-  (`bad-blk-signature`): a P2TR output can be staked only through a cold-staking leaf. An
-  owner who stakes their own coins uses a P2PK, P2PKH or P2WPKH output, or delegates to a key of
-  their own.
+  input spend the kernel's script and every output of a cold-staking coinstake pay it back, so
+  the staker cannot move the coins. It signs the leaf (Schnorr) and the block (3.5) with the
+  staker key.
+- A P2TR kernel spent through its key path, or through another `0xc0` leaf, cannot sign a block
+  (`bad-blk-signature`): a P2TR output can be staked only through a cold-staking leaf (or a
+  reserved leaf version, section 3.10). An owner who stakes their own coins uses a P2PKH or
+  P2WPKH output, or delegates to a key of their own.
 - What a staker can still do: lock the owner's coins for the coinstake maturity (100 blocks) each
   time it stakes them, split or combine them (always at the owner's script) and choose the
   block's transactions. It gets no reward; that is between owner and staker.
@@ -264,3 +285,44 @@ Not covered: a PoS header's chainwork comes from its `nBits`, which needs no ker
 retarget bounds and timestamp rules, a forged header chain can claim more work than the real
 one; the node then downloads it, finds the first invalid kernel and disconnects the peer. The
 per-peer budget bounds the cost.
+
+### 3.10 Quantum resistance and upgrade path
+
+A quantum computer running Shor's algorithm would recover a secp256k1 private key from its
+public key, breaking ECDSA and Schnorr (transaction signatures, block signatures). SHA-256 (PoW,
+kernel hashes, merkle trees, hashed addresses) keeps about 128-bit security against Grover's
+algorithm. So what is at risk is coins and stakes whose public key is on chain. DeepOnion 2 keeps
+secp256k1, as Bitcoin does, and from genesis keeps public keys off chain where it can and
+reserves soft-fork paths to post-quantum signatures:
+
+- **No P2PK staking** (3.4): a P2PK output shows its key from creation. P2PKH and P2WPKH show it
+  only when spent.
+- **Stakes may move** (3.4): only cold-staking coinstakes must pay their kernel's script back.
+  The wallet pays every other stake to a fresh P2WPKH address, so a key that a coinstake reveals
+  has no coins left behind it.
+- **Cold staking without a key path** (3.8): the wallet's cold-staking outputs use the
+  unspendable internal key `NUMS_H`. This does not protect them today: a taproot output key is
+  itself a public key on chain from the output's creation, and a quantum attacker who computes
+  its private key can spend through the key path whatever the internal key. What it does is keep
+  every cold-staked coin spendable without the key path, so that a soft fork can disable
+  taproot key path spends (as proposed for Bitcoin) without locking anyone out. Owners then
+  spend through their `pk()` leaf, whose key shows only when spent, as with P2WPKH. The staker
+  key in the cold-staking leaf shows when the coins are first staked; a quantum attacker who
+  recovers it can stake the coins but, by the coinstake rules, not move them.
+- **Taproot is exposed until then**: any P2TR output (cold staking included) shows its output
+  key, so until such a soft fork, P2WPKH is the type to hold coins in. The wallet's default
+  address type stays P2WPKH (`bech32`).
+- **Reserved leaf versions**: in transactions, BIP341 already makes a script path spend
+  through a leaf of an unknown version valid without conditions, for a soft fork to define. In
+  blocks, a coinstake whose kernel is spent through such a leaf has no block signature rule yet
+  (`vchBlockSig` may hold anything; it counts towards the block weight), and pays any script.
+  A soft fork, deployed by version bits, can give a leaf version a post-quantum signature
+  scheme (such as ML-DSA, FIPS 204, or SLH-DSA, FIPS 205) for transactions, and a block
+  signature rule for PoS blocks staked through it. Leaf versions `0x02`, `0x04` and `0x06`
+  are not usable for this: a two-item witness with such a control block reads as P2WPKH
+  (3.5). Until such a soft fork, coins under a reserved leaf version are spendable and
+  stakeable by anyone who knows the leaf, as BIP341 intends; wallets never create them. Such an
+  output is still a taproot output whose key path a quantum attacker could use, so the soft
+  fork would come with the key path disabled (above).
+- Not covered: P2P encryption (BIP324) and Tor use elliptic-curve key exchange, so traffic
+  recorded now could be decrypted later. That exposes metadata, not coins.

@@ -14,6 +14,8 @@
 #include <primitives/block.h>
 #include <primitives/transaction.h>
 #include <pubkey.h>
+#include <script/interpreter.h>
+#include <script/script.h>
 #include <script/solver.h>
 #include <tinyformat.h>
 
@@ -51,38 +53,76 @@ bool CheckBlock(const CBlock& block, BlockValidationState& state, bool check_sig
 
 bool IsStakeScript(const CScript& script)
 {
+    // DeepOnion: no P2PK, whose output shows its public key (spec 3.10).
     std::vector<std::vector<unsigned char>> solutions;
     const TxoutType type{Solver(script, solutions)};
-    return type == TxoutType::PUBKEY || type == TxoutType::PUBKEYHASH || type == TxoutType::WITNESS_V0_KEYHASH ||
-           type == TxoutType::WITNESS_V1_TAPROOT;
+    return type == TxoutType::PUBKEYHASH || type == TxoutType::WITNESS_V0_KEYHASH || type == TxoutType::WITNESS_V1_TAPROOT;
+}
+
+std::optional<KernelSigner> GetKernelSigner(const CTxIn& in)
+{
+    const auto& stack{in.scriptWitness.stack};
+    if (!in.scriptSig.empty()) {
+        // P2PKH: two pushes, the second the public key.
+        if (!stack.empty()) return std::nullopt;
+        std::vector<std::vector<unsigned char>> pushes;
+        CScript::const_iterator pc{in.scriptSig.begin()};
+        while (pc < in.scriptSig.end()) {
+            opcodetype opcode;
+            std::vector<unsigned char> data;
+            if (!in.scriptSig.GetOp(pc, opcode, data) || opcode > OP_PUSHDATA4) return std::nullopt;
+            pushes.push_back(std::move(data));
+        }
+        const CPubKey pubkey{pushes.size() == 2 ? pushes[1] : std::vector<unsigned char>{}};
+        if (!pubkey.IsValid()) return std::nullopt;
+        return KernelSigner{.type = KernelSigner::Type::PKH, .pubkey = pubkey, .xonly = {}};
+    }
+    if (stack.size() == 2) {
+        // P2WPKH. (A two-item taproot script path spend whose control block
+        // reads as a public key, of leaf version 0x02, 0x04 or 0x06, lands here,
+        // and CheckCoinStake rejects it.)
+        const CPubKey pubkey{stack[1]};
+        if (pubkey.IsValid()) return KernelSigner{.type = KernelSigner::Type::WPKH, .pubkey = pubkey, .xonly = {}};
+    }
+    // P2TR through a script path (BIP341), the last item after the annex
+    // being the control block.
+    size_t size{stack.size()};
+    if (size >= 2 && !stack[size - 1].empty() && stack[size - 1][0] == ANNEX_TAG) --size;
+    if (size < 2) return std::nullopt;
+    const auto& control{stack[size - 1]};
+    if (control.size() < TAPROOT_CONTROL_BASE_SIZE || control.size() > TAPROOT_CONTROL_MAX_SIZE ||
+        (control.size() - TAPROOT_CONTROL_BASE_SIZE) % TAPROOT_CONTROL_NODE_SIZE != 0) {
+        return std::nullopt;
+    }
+    if ((control[0] & TAPROOT_LEAF_MASK) != TAPROOT_LEAF_TAPSCRIPT) {
+        return KernelSigner{.type = KernelSigner::Type::UPGRADE, .pubkey = {}, .xonly = {}};
+    }
+    const auto staker{MatchColdStakeLeaf(stack[size - 2])};
+    if (!staker) return std::nullopt;
+    return KernelSigner{.type = KernelSigner::Type::COLD, .pubkey = {}, .xonly = *staker};
 }
 
 bool CheckBlockSignature(const CBlock& block)
 {
-    if (!block.IsProofOfStake() || block.vtx.size() < 2 || block.vtx[1]->vout.size() < 2) return false;
+    if (!block.IsProofOfStake() || block.vtx.size() < 2 || block.vtx[1]->vin.empty()) return false;
+    const auto signer{GetKernelSigner(block.vtx[1]->vin[0])};
+    if (!signer) return false;
+    // Reserved for a soft fork that gives such leaves a block signature (spec 3.10).
+    if (signer->type == KernelSigner::Type::UPGRADE) return true;
+
     if (block.vchBlockSig.size() != CPubKey::COMPACT_SIGNATURE_SIZE) return false;
-
-    CPubKey signer;
-    if (!signer.RecoverCompact(block.GetHash(), block.vchBlockSig)) return false;
-
-    std::vector<std::vector<unsigned char>> solutions;
-    switch (Solver(block.vtx[1]->vout[1].scriptPubKey, solutions)) {
-    case TxoutType::PUBKEY:
-        return signer == CPubKey{solutions[0]};
-    case TxoutType::PUBKEYHASH:
-    case TxoutType::WITNESS_V0_KEYHASH:
-        return signer.GetID() == CKeyID{uint160{solutions[0]}};
-    case TxoutType::WITNESS_V1_TAPROOT: {
-        // Cold staking: the kernel input spends through a cold-staking leaf,
-        // and the staker key in that leaf signs. The coinstake rules check
-        // that the kernel's script is this output's script, and script
-        // validation that the leaf belongs to it.
-        const auto staker{GetColdStakeKey(block.vtx[1]->vin[0].scriptWitness.stack)};
-        return staker && XOnlyPubKey{signer} == *staker;
+    CPubKey recovered;
+    if (!recovered.RecoverCompact(block.GetHash(), block.vchBlockSig)) return false;
+    switch (signer->type) {
+    case KernelSigner::Type::PKH:
+    case KernelSigner::Type::WPKH:
+        return recovered == signer->pubkey;
+    case KernelSigner::Type::COLD:
+        return XOnlyPubKey{recovered} == signer->xonly;
+    case KernelSigner::Type::UPGRADE:
+        break;
     }
-    default:
-        return false;
-    }
+    return false;
 }
 
 bool CheckProofOfStake(const CBlock& block, const CBlockIndex* pindexPrev, const CCoinsViewCache& view,
@@ -134,13 +174,41 @@ bool CheckCoinStake(const CTransaction& tx, TxValidationState& state, const CCoi
             return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-txns-inputvalues-outofrange");
         }
     }
-    for (size_t i = 1; i < tx.vout.size(); ++i) {
-        if (tx.vout[i].scriptPubKey != script) {
-            return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-cs-output-script", "coinstake output does not pay the kernel's script");
-        }
-    }
     if (!IsStakeScript(script)) {
         return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-cs-script-type", "kernel script cannot sign a block");
+    }
+    // The signer the block signature was checked against belongs to the kernel's script.
+    const auto signer{GetKernelSigner(tx.vin[0])};
+    std::vector<std::vector<unsigned char>> solutions;
+    const TxoutType type{Solver(script, solutions)};
+    bool signer_ok{false};
+    if (signer) {
+        switch (type) {
+        case TxoutType::PUBKEYHASH:
+            signer_ok = signer->type == KernelSigner::Type::PKH && signer->pubkey.GetID() == CKeyID{uint160{solutions[0]}};
+            break;
+        case TxoutType::WITNESS_V0_KEYHASH:
+            signer_ok = signer->type == KernelSigner::Type::WPKH && signer->pubkey.GetID() == CKeyID{uint160{solutions[0]}};
+            break;
+        case TxoutType::WITNESS_V1_TAPROOT:
+            // Script validation checks that the leaf is in the output's tree.
+            signer_ok = signer->type == KernelSigner::Type::COLD || signer->type == KernelSigner::Type::UPGRADE;
+            break;
+        default:
+            break;
+        }
+    }
+    if (!signer_ok) {
+        return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-cs-kernel-signer", "kernel input does not reveal its script's key");
+    }
+    // Cold staking: the staker may stake the coins but not move them. Other
+    // stakes may pay anywhere, such as a fresh address (spec 3.10).
+    if (signer->type == KernelSigner::Type::COLD) {
+        for (size_t i = 1; i < tx.vout.size(); ++i) {
+            if (tx.vout[i].scriptPubKey != script) {
+                return state.Invalid(TxValidationResult::TX_CONSENSUS, "bad-cs-output-script", "cold-staking coinstake output does not pay the kernel's script");
+            }
+        }
     }
     return true;
 }

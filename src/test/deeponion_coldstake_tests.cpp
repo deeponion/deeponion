@@ -7,8 +7,10 @@
 // Wallet staking and delegation are covered by test/functional/deeponion_staking.py.
 
 #include <addresstype.h>
+#include <coins.h>
 #include <consensus/validation.h>
 #include <key.h>
+#include <key_io.h>
 #include <policy/policy.h>
 #include <pos/coldstake.h>
 #include <pos/sign.h>
@@ -170,7 +172,10 @@ BOOST_AUTO_TEST_CASE(sign_through_leaf)
                                  MutableTransactionSignatureCreator(coinstake, 0, AMOUNT, &txdata, {}), cs.script, sigdata));
     UpdateInput(coinstake.vin[0], sigdata);
     BOOST_CHECK_EQUAL(coinstake.vin[0].scriptWitness.stack.size(), 3U);
-    BOOST_CHECK(pos::GetColdStakeKey(coinstake.vin[0].scriptWitness.stack) == XOnlyPubKey{cs.staker.GetPubKey()});
+    const auto signer{pos::GetKernelSigner(coinstake.vin[0])};
+    BOOST_REQUIRE(signer);
+    BOOST_CHECK(signer->type == pos::KernelSigner::Type::COLD);
+    BOOST_CHECK(signer->xonly == XOnlyPubKey{cs.staker.GetPubKey()});
     BOOST_CHECK_EQUAL(cs.Verify(coinstake), SCRIPT_ERR_OK);
 
     // ...but not in a payment, where signing fails.
@@ -182,8 +187,83 @@ BOOST_AUTO_TEST_CASE(sign_through_leaf)
                                   MutableTransactionSignatureCreator(payment, 0, AMOUNT, &payment_data, {}), cs.script, payment_sigdata));
 }
 
+// The wallet's layout, tr(NUMS_H,{pk(OWNER),stake(STAKER)}): no key path, so the
+// owner's key stays off chain until they spend through their leaf.
+BOOST_AUTO_TEST_CASE(nums_owner_leaf)
+{
+    const CKey owner{GenerateRandomKey()};
+    const CKey staker{GenerateRandomKey()};
+    FlatSigningProvider keys;
+    std::string error;
+    auto descs{Parse(strprintf("tr(%s,{pk(%s),stake(%s)})", HexStr(XOnlyPubKey::NUMS_H), EncodeSecret(owner), EncodeSecret(staker)),
+                     keys, error, /*require_checksum=*/false)};
+    BOOST_REQUIRE_MESSAGE(descs.size() == 1, error);
+    std::vector<CScript> scripts;
+    FlatSigningProvider out;
+    BOOST_REQUIRE(descs[0]->Expand(0, keys, scripts, out));
+    const CScript script{scripts.at(0)};
+    out.Merge(FlatSigningProvider{keys});
+
+    auto sign{[&](bool coinstake, const FlatSigningProvider& provider) {
+        CMutableTransaction tx;
+        tx.vin.emplace_back(COutPoint{Txid::FromUint256(uint256::ONE), 0});
+        if (coinstake) tx.vout.emplace_back(0, CScript{});
+        tx.vout.emplace_back(AMOUNT, script);
+        PrecomputedTransactionData txdata;
+        txdata.Init(tx, {CTxOut{AMOUNT, script}}, /*force=*/true);
+        SignatureData sigdata;
+        if (!ProduceSignature(provider, MutableTransactionSignatureCreator(tx, 0, AMOUNT, &txdata, {}), script, sigdata)) return std::optional<CMutableTransaction>{};
+        UpdateInput(tx.vin[0], sigdata);
+        ScriptError serror;
+        BOOST_CHECK(VerifyScript(tx.vin[0].scriptSig, script, &tx.vin[0].scriptWitness, STANDARD_SCRIPT_VERIFY_FLAGS,
+                                 MutableTransactionSignatureChecker(&tx, 0, AMOUNT, txdata, MissingDataBehavior::FAIL), &serror));
+        return std::optional{tx};
+    }};
+    FlatSigningProvider staker_only{out};
+    staker_only.keys.erase(owner.GetPubKey().GetID());
+    FlatSigningProvider owner_only{out};
+    owner_only.keys.erase(staker.GetPubKey().GetID());
+
+    // The owner spends through pk(OWNER): three witness items, no cold-staking signer.
+    const auto payment{sign(/*coinstake=*/false, owner_only)};
+    BOOST_REQUIRE(payment);
+    BOOST_CHECK_EQUAL(payment->vin[0].scriptWitness.stack.size(), 3U);
+    BOOST_CHECK(!pos::GetKernelSigner(payment->vin[0]));
+    // Holding both keys (delegated to a key of their own), a payment still uses
+    // the owner's leaf, never the cold-staking one.
+    const auto both{sign(/*coinstake=*/false, out)};
+    BOOST_REQUIRE(both);
+    BOOST_CHECK(both->vin[0].scriptWitness.stack[1] == payment->vin[0].scriptWitness.stack[1]);
+    // The staker cannot pay, only stake.
+    BOOST_CHECK(!sign(/*coinstake=*/false, staker_only));
+    const auto coinstake{sign(/*coinstake=*/true, staker_only)};
+    BOOST_REQUIRE(coinstake);
+    const auto signer{pos::GetKernelSigner(coinstake->vin[0])};
+    BOOST_REQUIRE(signer);
+    BOOST_CHECK(signer->type == pos::KernelSigner::Type::COLD);
+    BOOST_CHECK(signer->xonly == XOnlyPubKey{staker.GetPubKey()});
+}
+
 BOOST_AUTO_TEST_CASE(descriptor)
 {
+    // The wallet's layout parses, expands and infers back too.
+    {
+        const ColdStake keys_of;
+        const std::string nums{strprintf("tr(%s,{pk(%s),stake(%s)})", HexStr(XOnlyPubKey::NUMS_H),
+                                         HexStr(XOnlyPubKey{keys_of.owner.GetPubKey()}), HexStr(XOnlyPubKey{keys_of.staker.GetPubKey()}))};
+        FlatSigningProvider keys;
+        std::string error;
+        auto descs{Parse(nums, keys, error, /*require_checksum=*/false)};
+        BOOST_REQUIRE_MESSAGE(descs.size() == 1, error);
+        std::vector<CScript> scripts;
+        FlatSigningProvider out;
+        BOOST_REQUIRE(descs[0]->Expand(0, keys, scripts, out));
+        FlatSigningProvider tree;
+        tree.tr_trees = out.tr_trees;
+        const std::string inferred{InferDescriptor(scripts.at(0), tree)->ToString()};
+        BOOST_CHECK_EQUAL(inferred.substr(0, inferred.find('#')), nums);
+    }
+
     const ColdStake cs;
     const std::string owner_hex{HexStr(XOnlyPubKey{cs.owner.GetPubKey()})};
     const std::string staker_hex{HexStr(XOnlyPubKey{cs.staker.GetPubKey()})};
@@ -240,6 +320,63 @@ BOOST_AUTO_TEST_CASE(block_signature)
     block2.vtx[1] = MakeTransactionRef(keypath);
     BOOST_REQUIRE(pos::SignBlock(block2, cs.staker));
     BOOST_CHECK(!pos::CheckBlockSignature(block2));
+    // Nor does another tapscript leaf (with the annex too).
+    CMutableTransaction other_leaf{coinstake};
+    other_leaf.vin[0].scriptWitness.stack[1] = ToByteVector(CScript{} << ToByteVector(XOnlyPubKey{cs.staker.GetPubKey()}) << OP_CHECKSIG);
+    block2.vtx[1] = MakeTransactionRef(other_leaf);
+    BOOST_REQUIRE(pos::SignBlock(block2, cs.staker));
+    BOOST_CHECK(!pos::CheckBlockSignature(block2));
+    CMutableTransaction annex{coinstake};
+    annex.vin[0].scriptWitness.stack.push_back({ANNEX_TAG, 1});
+    block2.vtx[1] = MakeTransactionRef(annex);
+    BOOST_REQUIRE(pos::SignBlock(block2, cs.staker));
+    BOOST_CHECK(pos::CheckBlockSignature(block2));
+
+    // Reserved (spec 3.10): a leaf of an unknown version has no block signature
+    // rule yet, for a soft fork to give it one.
+    CMutableTransaction upgrade{coinstake};
+    upgrade.vin[0].scriptWitness.stack.back()[0] = 0xc2 | (upgrade.vin[0].scriptWitness.stack.back()[0] & 1);
+    const auto signer{pos::GetKernelSigner(upgrade.vin[0])};
+    BOOST_REQUIRE(signer);
+    BOOST_CHECK(signer->type == pos::KernelSigner::Type::UPGRADE);
+    block2.vtx[1] = MakeTransactionRef(upgrade);
+    block2.vchBlockSig.clear();
+    BOOST_CHECK(pos::CheckBlockSignature(block2));
+    block2.vchBlockSig.assign(2420, 7); // e.g. an ML-DSA-44 signature
+    BOOST_CHECK(pos::CheckBlockSignature(block2));
+}
+
+// A cold-staking coinstake pays its kernel's script back; the kernel must be
+// spent through its leaf (or, reserved, a leaf of an unknown version).
+BOOST_AUTO_TEST_CASE(coinstake_outputs)
+{
+    const ColdStake cs;
+    const COutPoint kernel{Txid::FromUint256(uint256::ONE), 0};
+    const CScript elsewhere{GetScriptForDestination(WitnessV0KeyHash{cs.staker.GetPubKey()})};
+    auto check{[&](CMutableTransaction tx) {
+        CCoinsViewCache view{&CoinsViewEmpty::Get()};
+        view.AddCoin(kernel, Coin{CTxOut{AMOUNT, cs.script}, /*nHeightIn=*/1, /*fCoinBaseIn=*/false}, /*possible_overwrite=*/false);
+        TxValidationState state;
+        CAmount value_in;
+        pos::CheckCoinStake(CTransaction{tx}, state, view, /*nHeight=*/200, value_in);
+        return state.IsValid() ? std::string{} : state.GetRejectReason();
+    }};
+    CMutableTransaction coinstake{cs.Spend(/*coinstake=*/true)};
+    cs.SignLeaf(coinstake, cs.staker);
+    BOOST_CHECK_EQUAL(check(coinstake), "");
+    CMutableTransaction moved{coinstake};
+    moved.vout[1].scriptPubKey = elsewhere;
+    BOOST_CHECK_EQUAL(check(moved), "bad-cs-output-script");
+    CMutableTransaction split{coinstake};
+    split.vout[1].nValue -= COIN;
+    split.vout.emplace_back(COIN, elsewhere);
+    BOOST_CHECK_EQUAL(check(split), "bad-cs-output-script");
+    CMutableTransaction keypath{coinstake};
+    keypath.vin[0].scriptWitness.stack = {std::vector<unsigned char>(64, 1)};
+    BOOST_CHECK_EQUAL(check(keypath), "bad-cs-kernel-signer");
+    CMutableTransaction upgrade{moved};
+    upgrade.vin[0].scriptWitness.stack.back()[0] = 0xc2 | (upgrade.vin[0].scriptWitness.stack.back()[0] & 1);
+    BOOST_CHECK_EQUAL(check(upgrade), "");
 }
 
 BOOST_AUTO_TEST_SUITE_END()

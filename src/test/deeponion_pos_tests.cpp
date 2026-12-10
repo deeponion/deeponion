@@ -22,6 +22,7 @@
 #include <primitives/block.h>
 #include <primitives/transaction.h>
 #include <addresstype.h>
+#include <coins.h>
 #include <script/interpreter.h>
 #include <script/script.h>
 #include <script/solver.h>
@@ -68,6 +69,25 @@ CMutableTransaction Coinstake(const CScript& pay_to)
     tx.vout[1].nValue = 10 * COIN;
     tx.vout[1].scriptPubKey = pay_to;
     return tx;
+}
+
+/** Make the coinstake's kernel input reveal pubkey as a P2WPKH (witness) or
+ *  P2PKH spend does (the signatures are dummies). */
+void RevealKey(CMutableTransaction& tx, const CPubKey& pubkey, bool witness)
+{
+    const std::vector<unsigned char> sig(71, 0x30);
+    if (witness) {
+        tx.vin[0].scriptWitness.stack = {sig, ToByteVector(pubkey)};
+    } else {
+        tx.vin[0].scriptSig = CScript{} << sig << ToByteVector(pubkey);
+    }
+}
+
+void RevealKey(CBlock& block, const CPubKey& pubkey, bool witness)
+{
+    CMutableTransaction tx{*block.vtx[1]};
+    RevealKey(tx, pubkey, witness);
+    block.vtx[1] = MakeTransactionRef(tx);
 }
 
 CBlock PoSBlock(const CScript& pay_to)
@@ -332,7 +352,8 @@ BOOST_AUTO_TEST_CASE(coinstake_shape)
     no_inputs.vin.clear();
     BOOST_CHECK(!CTransaction{no_inputs}.IsCoinStake());
 
-    BOOST_CHECK(pos::IsStakeScript(GetScriptForRawPubKey(GenerateRandomKey().GetPubKey())));
+    // DeepOnion: no P2PK, whose output shows its key (spec 3.10).
+    BOOST_CHECK(!pos::IsStakeScript(GetScriptForRawPubKey(GenerateRandomKey().GetPubKey())));
     BOOST_CHECK(pos::IsStakeScript(GetScriptForDestination(PKHash{GenerateRandomKey().GetPubKey()})));
     BOOST_CHECK(pos::IsStakeScript(GetScriptForDestination(WitnessV0KeyHash{GenerateRandomKey().GetPubKey()})));
     // DeepOnion: P2TR for cold staking; the block signature then needs a cold-staking leaf.
@@ -347,12 +368,17 @@ BOOST_AUTO_TEST_CASE(block_signature)
         CKey key;
         key.MakeNewKey(compressed);
         const CPubKey pubkey{key.GetPubKey()};
-        std::vector<CScript> scripts{GetScriptForRawPubKey(pubkey), GetScriptForDestination(PKHash{pubkey})};
-        if (compressed) scripts.push_back(GetScriptForDestination(WitnessV0KeyHash{pubkey}));
-        for (const CScript& script : scripts) {
-            BOOST_TEST_CONTEXT("compressed=" << compressed << " script=" << HexStr(script))
+        // The signer is the key the kernel input reveals, whatever the coinstake pays to.
+        for (const bool witness : {false, true}) {
+            BOOST_TEST_CONTEXT("compressed=" << compressed << " witness=" << witness)
             {
-                CBlock block{PoSBlock(script)};
+                CBlock block{PoSBlock(CScript{} << OP_TRUE)};
+                BOOST_CHECK(!pos::CheckBlockSignature(block));
+                RevealKey(block, pubkey, witness);
+                const auto signer{pos::GetKernelSigner(block.vtx[1]->vin[0])};
+                BOOST_REQUIRE(signer);
+                BOOST_CHECK(signer->type == (witness ? pos::KernelSigner::Type::WPKH : pos::KernelSigner::Type::PKH));
+                BOOST_CHECK(signer->pubkey == pubkey);
                 BOOST_CHECK(!pos::CheckBlockSignature(block));
                 BOOST_CHECK(pos::SignBlock(block, key));
                 BOOST_CHECK_EQUAL(block.vchBlockSig.size(), CPubKey::COMPACT_SIGNATURE_SIZE);
@@ -381,15 +407,63 @@ BOOST_AUTO_TEST_CASE(block_signature)
         }
     }
 
-    // Scripts that cannot sign a block.
-    CKey key{GenerateRandomKey()};
-    CBlock taproot{PoSBlock(GetScriptForDestination(WitnessV1Taproot{XOnlyPubKey{key.GetPubKey()}}))};
-    BOOST_CHECK(pos::SignBlock(taproot, key));
-    BOOST_CHECK(!pos::CheckBlockSignature(taproot));
+    // Kernel inputs that reveal no signer.
+    const CKey key{GenerateRandomKey()};
+    const std::vector<unsigned char> sig(71, 0x30);
+    auto signs{[&](const CScript& script_sig, const std::vector<std::vector<unsigned char>>& stack) {
+        CBlock block{PoSBlock(CScript{} << OP_TRUE)};
+        CMutableTransaction tx{*block.vtx[1]};
+        tx.vin[0].scriptSig = script_sig;
+        tx.vin[0].scriptWitness.stack = stack;
+        block.vtx[1] = MakeTransactionRef(tx);
+        BOOST_CHECK(pos::SignBlock(block, key));
+        return pos::CheckBlockSignature(block);
+    }};
+    BOOST_CHECK(signs(CScript{} << sig << ToByteVector(key.GetPubKey()), {}));
+    BOOST_CHECK(!signs(CScript{} << sig, {}));                                              // P2PK
+    BOOST_CHECK(!signs(CScript{} << sig << ToByteVector(key.GetPubKey()) << OP_DROP, {}));  // not push-only
+    BOOST_CHECK(!signs(CScript{} << sig << OP_1, {}));                                      // no key
+    BOOST_CHECK(!signs(CScript{} << sig << ToByteVector(key.GetPubKey()), {sig}));          // both
+    BOOST_CHECK(!signs(CScript{}, {}));
+    BOOST_CHECK(!signs(CScript{}, {std::vector<unsigned char>(64, 1)}));                    // taproot key path
+    BOOST_CHECK(!signs(CScript{}, {sig, std::vector<unsigned char>(32, 2)}));               // not a key
+
     // A PoW block has no signature to check.
-    CBlock pow{PoSBlock(GetScriptForRawPubKey(key.GetPubKey()))};
+    CBlock pow{PoSBlock(CScript{} << OP_TRUE)};
+    RevealKey(pow, key.GetPubKey(), /*witness=*/true);
+    BOOST_CHECK(pos::SignBlock(pow, key));
     pow.nVersion = VERSIONBITS_TOP_BITS;
     BOOST_CHECK(!pos::CheckBlockSignature(pow));
+}
+
+// The kernel's signer must belong to its script; non-cold stakes pay anywhere.
+BOOST_AUTO_TEST_CASE(coinstake_kernel_signer)
+{
+    const CKey key{GenerateRandomKey()};
+    const CKey other{GenerateRandomKey()};
+    const CScript pkh{GetScriptForDestination(PKHash{key.GetPubKey()})};
+    const CScript wpkh{GetScriptForDestination(WitnessV0KeyHash{key.GetPubKey()})};
+    const CScript fresh{GetScriptForDestination(WitnessV0KeyHash{other.GetPubKey()})};
+    const COutPoint kernel{Txid::FromUint256(uint256::ONE), 0};
+
+    auto check{[&](const CScript& kernel_script, const CPubKey& revealed, bool witness, const CScript& pay_to) {
+        CCoinsViewCache view{&CoinsViewEmpty::Get()};
+        view.AddCoin(kernel, Coin{CTxOut{10 * COIN, kernel_script}, /*nHeightIn=*/1, /*fCoinBaseIn=*/false}, /*possible_overwrite=*/false);
+        CMutableTransaction tx{Coinstake(pay_to)};
+        RevealKey(tx, revealed, witness);
+        TxValidationState state;
+        CAmount value_in;
+        pos::CheckCoinStake(CTransaction{tx}, state, view, /*nHeight=*/200, value_in);
+        return state.IsValid() ? std::string{} : state.GetRejectReason();
+    }};
+    BOOST_CHECK_EQUAL(check(wpkh, key.GetPubKey(), /*witness=*/true, wpkh), "");
+    BOOST_CHECK_EQUAL(check(wpkh, key.GetPubKey(), /*witness=*/true, fresh), "");
+    BOOST_CHECK_EQUAL(check(pkh, key.GetPubKey(), /*witness=*/false, fresh), "");
+    BOOST_CHECK_EQUAL(check(wpkh, other.GetPubKey(), /*witness=*/true, wpkh), "bad-cs-kernel-signer");
+    BOOST_CHECK_EQUAL(check(pkh, other.GetPubKey(), /*witness=*/false, pkh), "bad-cs-kernel-signer");
+    BOOST_CHECK_EQUAL(check(wpkh, key.GetPubKey(), /*witness=*/false, wpkh), "bad-cs-kernel-signer");
+    BOOST_CHECK_EQUAL(check(pkh, key.GetPubKey(), /*witness=*/true, pkh), "bad-cs-kernel-signer");
+    BOOST_CHECK_EQUAL(check(GetScriptForRawPubKey(key.GetPubKey()), key.GetPubKey(), /*witness=*/false, fresh), "bad-cs-script-type");
 }
 
 BOOST_AUTO_TEST_CASE(block_structure)
@@ -470,6 +544,7 @@ BOOST_AUTO_TEST_CASE(signet_pos_block)
 
     const CKey staker{GenerateRandomKey()};
     CBlock block{PoSBlock(GetScriptForDestination(WitnessV0KeyHash{staker.GetPubKey()}))};
+    RevealKey(block, staker.GetPubKey(), /*witness=*/true);
     // Witness commitment in the zero-value coinbase.
     CMutableTransaction coinbase{*block.vtx[0]};
     coinbase.vin[0].scriptWitness.stack = {std::vector<unsigned char>(32, 0)};

@@ -5,8 +5,9 @@
 """DeepOnion: build proof-of-stake blocks in tests.
 
 See doc/deeponion-consensus-spec.md, sections 2 and 3. A staker is a key whose
-P2WPKH (or P2PKH/P2PK) outputs are staked; Staker.create_block() builds and
-signs a PoS block on top of a given block.
+P2WPKH (or P2PKH) outputs are staked; Staker.create_block() builds and signs a
+PoS block on top of a given block. (P2PK outputs cannot stake: the type is
+kept to test that.)
 """
 from .address import key_to_p2wpkh
 from .blocktools import (
@@ -65,7 +66,7 @@ def check_kernel(kernel, amount, nbits):
 
 
 class Staker:
-    """A key that stakes its outputs (script_type: p2wpkh, p2pkh or p2pk)."""
+    """A key that stakes its outputs (script_type: p2wpkh or p2pkh; p2pk cannot)."""
 
     def __init__(self, script_type="p2wpkh"):
         self.key = ECKey()
